@@ -16,8 +16,8 @@ import { TMP_DIR, STALE_UPLOAD_HOURS } from "../config.js";
 const router = Router();
 router.use(requireAuth);
 
-function ownUpload(req, id) {
-  const row = db.prepare("SELECT * FROM uploads WHERE id = ? AND owner_id = ?").get(String(id), req.user.id);
+async function ownUpload(req, id) {
+  const row = await db.prepare("SELECT * FROM uploads WHERE id = ? AND owner_id = ?").get(String(id), req.user.id);
   if (!row) throw new HttpError(404, "上传任务不存在或已完成");
   return row;
 }
@@ -36,8 +36,8 @@ function receivedChunks(upload) {
   return out;
 }
 
-function pendingBytes(userId) {
-  return db.prepare("SELECT COALESCE(SUM(size), 0) AS s FROM uploads WHERE owner_id = ?").get(userId).s;
+async function pendingBytes(userId) {
+  return (await db.prepare("SELECT COALESCE(SUM(size), 0) AS s FROM uploads WHERE owner_id = ?").get(userId)).s;
 }
 
 function serializeUpload(u) {
@@ -55,17 +55,17 @@ function serializeUpload(u) {
 }
 
 // 初始化上传：校验大小与配额，返回分块方案
-router.post("/", wrap((req, res) => {
+router.post("/", wrap(async (req, res) => {
   const { name, size, mime } = req.body || {};
   const cleanName = sanitizeFilename(name);
   const totalSize = Number(size);
   if (!Number.isInteger(totalSize) || totalSize < 1) throw new HttpError(400, "不支持空文件（0 字节）");
-  const limits = siteLimits();
+  const limits = await siteLimits();
   if (totalSize > limits.maxUploadBytes) {
     throw new HttpError(413, `单个文件不能超过 ${formatBytes(limits.maxUploadBytes)}`);
   }
-  const quota = quotaOf(req.user);
-  const used = usedBytesOf(req.user.id) + pendingBytes(req.user.id);
+  const quota = await quotaOf(req.user);
+  const used = (await usedBytesOf(req.user.id)) + (await pendingBytes(req.user.id));
   if (quota > 0 && used + totalSize > quota) {
     throw new HttpError(413, `存储空间不足：剩余 ${formatBytes(Math.max(0, quota - used))}，当前文件 ${formatBytes(totalSize)}`);
   }
@@ -75,26 +75,26 @@ router.post("/", wrap((req, res) => {
   const id = newId(16);
   fs.mkdirSync(uploadTmpDir(id), { recursive: true });
   const now = nowIso();
-  db.prepare("INSERT INTO uploads (id, owner_id, name, mime, size, chunk_size, total_chunks, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+  await db.prepare("INSERT INTO uploads (id, owner_id, name, mime, size, chunk_size, total_chunks, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(id, req.user.id, cleanName, mimeFor(cleanName, mime), totalSize, chunkSize, totalChunks, now, now);
 
-  res.status(201).json({ upload: serializeUpload(db.prepare("SELECT * FROM uploads WHERE id = ?").get(id)) });
+  res.status(201).json({ upload: serializeUpload(await db.prepare("SELECT * FROM uploads WHERE id = ?").get(id)) });
 }));
 
 // 未完成的上传（用于刷新页面后继续传）
-router.get("/", wrap((req, res) => {
-  const rows = db.prepare("SELECT * FROM uploads WHERE owner_id = ? ORDER BY updated_at DESC").all(req.user.id);
+router.get("/", wrap(async (req, res) => {
+  const rows = await db.prepare("SELECT * FROM uploads WHERE owner_id = ? ORDER BY updated_at DESC").all(req.user.id);
   res.json({ items: rows.map(serializeUpload).filter((u) => u.received.length < u.totalChunks) });
 }));
 
-router.get("/:id", wrap((req, res) => {
-  const u = ownUpload(req, req.params.id);
+router.get("/:id", wrap(async (req, res) => {
+  const u = await ownUpload(req, req.params.id);
   res.json({ upload: serializeUpload(u) });
 }));
 
 // 上传单个分块：请求体为原始二进制，流式落盘，不占内存
 router.put("/:id/chunks/:index", wrap(async (req, res) => {
-  const upload = ownUpload(req, req.params.id);
+  const upload = await ownUpload(req, req.params.id);
   const index = Number(req.params.index);
   if (!Number.isInteger(index) || index < 0 || index >= upload.total_chunks) throw new HttpError(400, "分块序号超出范围");
   if (!Number.isFinite(Number(req.headers["content-length"])) && req.headers["content-length"] !== undefined) {
@@ -132,13 +132,13 @@ router.put("/:id/chunks/:index", wrap(async (req, res) => {
     throw new HttpError(400, `分块大小不符：期望 ${expected} 字节，收到 ${bytes} 字节`);
   }
   fs.renameSync(tmpPath, finalPath);
-  db.prepare("UPDATE uploads SET updated_at = ? WHERE id = ?").run(nowIso(), upload.id);
+  await db.prepare("UPDATE uploads SET updated_at = ? WHERE id = ?").run(nowIso(), upload.id);
   res.json({ ok: true, index, received: receivedChunks(upload).length, totalChunks: upload.total_chunks });
 }));
 
 // 合并所有分块 → 写入正式存储 → 生成文件记录
 router.post("/:id/complete", wrap(async (req, res) => {
-  const upload = ownUpload(req, req.params.id);
+  const upload = await ownUpload(req, req.params.id);
   const dir = uploadTmpDir(upload.id);
   const missing = [];
   for (let i = 0; i < upload.total_chunks; i++) {
@@ -150,8 +150,8 @@ router.post("/:id/complete", wrap(async (req, res) => {
   }
 
   // 合并前再次校验配额（上传期间可能并发传了别的文件）
-  const quota = quotaOf(req.user);
-  if (quota > 0 && usedBytesOf(req.user.id) + upload.size > quota) {
+  const quota = await quotaOf(req.user);
+  if (quota > 0 && (await usedBytesOf(req.user.id)) + upload.size > quota) {
     throw new HttpError(413, "存储空间不足，无法完成上传");
   }
 
@@ -187,34 +187,34 @@ router.post("/:id/complete", wrap(async (req, res) => {
   }
 
   const now = nowIso();
-  db.prepare("INSERT INTO files (id, owner_id, name, mime, size, storage_key, sha256, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+  await db.prepare("INSERT INTO files (id, owner_id, name, mime, size, storage_key, sha256, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(fileId, req.user.id, upload.name, upload.mime, upload.size, storageKey, sha256, kindOf(upload.name, upload.mime), now, now);
-  db.prepare("DELETE FROM uploads WHERE id = ?").run(upload.id);
+  await db.prepare("DELETE FROM uploads WHERE id = ?").run(upload.id);
   fs.rmSync(dir, { recursive: true, force: true });
   audit(req.user.id, "file.upload", `上传文件：${upload.name}（${formatBytes(upload.size)}）`, clientIp(req));
 
-  const row = db.prepare("SELECT * FROM files WHERE id = ?").get(fileId);
+  const row = await db.prepare("SELECT * FROM files WHERE id = ?").get(fileId);
   res.status(201).json({ file: serializeFile(row) });
 }));
 
-router.delete("/:id", wrap((req, res) => {
-  const upload = ownUpload(req, req.params.id);
+router.delete("/:id", wrap(async (req, res) => {
+  const upload = await ownUpload(req, req.params.id);
   fs.rmSync(uploadTmpDir(upload.id), { recursive: true, force: true });
-  db.prepare("DELETE FROM uploads WHERE id = ?").run(upload.id);
+  await db.prepare("DELETE FROM uploads WHERE id = ?").run(upload.id);
   res.json({ ok: true });
 }));
 
 // ---------- 后台清理任务 ----------
-export function cleanupStaleUploads() {
+export async function cleanupStaleUploads() {
   const cutoff = new Date(Date.now() - STALE_UPLOAD_HOURS * 3600_000).toISOString();
-  const rows = db.prepare("SELECT id FROM uploads WHERE updated_at < ?").all(cutoff);
+  const rows = await db.prepare("SELECT id FROM uploads WHERE updated_at < ?").all(cutoff);
   for (const r of rows) {
     fs.rmSync(uploadTmpDir(r.id), { recursive: true, force: true });
-    db.prepare("DELETE FROM uploads WHERE id = ?").run(r.id);
+    await db.prepare("DELETE FROM uploads WHERE id = ?").run(r.id);
   }
   // 顺手清理没有数据库记录的孤儿目录（比如进程在初始化时崩溃）
   try {
-    const alive = new Set(db.prepare("SELECT id FROM uploads").all().map((r) => r.id));
+    const alive = new Set((await db.prepare("SELECT id FROM uploads").all()).map((r) => r.id));
     for (const name of fs.readdirSync(TMP_DIR)) {
       if (/^[a-z0-9]{6,40}$/.test(name) && !alive.has(name)) {
         const p = path.join(TMP_DIR, name);

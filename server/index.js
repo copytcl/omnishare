@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import express from "express";
 
 import { ROOT, PORT, HOST, DATA_DIR, TRUST_PROXY, VERSION } from "./config.js";
-import { db, purgeExpiredSessions, userCount } from "./db.js";
+import { db, purgeExpiredSessions, userCount, DB_KIND } from "./db.js";
 import { attachAuth, csrfGuard } from "./auth.js";
 import { HttpError } from "./utils.js";
 
@@ -115,22 +115,24 @@ app.use((err, req, res, _next) => {
 
 // ---------- 后台维护任务 ----------
 async function runMaintenance() {
-  try { purgeExpiredSessions(); } catch (e) { console.error("[maintenance] sessions:", e.message); }
-  try { cleanupStaleUploads(); } catch (e) { console.error("[maintenance] uploads:", e.message); }
+  try { await purgeExpiredSessions(); } catch (e) { console.error("[maintenance] sessions:", e.message); }
+  try { await cleanupStaleUploads(); } catch (e) { console.error("[maintenance] uploads:", e.message); }
   try { const n = await purgeTrash(); if (n) console.log(`[maintenance] 清理过期回收站文件 ${n} 个`); } catch (e) { console.error("[maintenance] trash:", e.message); }
 }
 
-export function start() {
+export async function start() {
   runMaintenance();
   const timer = setInterval(runMaintenance, 60 * 60 * 1000);
   timer.unref();
+  const firstRun = (await userCount()) === 0;
 
   const server = app.listen(PORT, HOST, () => {
     console.log(`\n  ✦ OmniShare v${VERSION} 已启动`);
     console.log(`  ➜ 本机访问:   http://localhost:${PORT}`);
     console.log(`  ➜ 数据目录:   ${DATA_DIR}`);
     console.log(`  ➜ 文件存储:   ${storageBackend === "s3" ? "S3 对象存储" : "本地磁盘"}`);
-    console.log(userCount() === 0 ? "  ➜ 首次使用:   打开页面初始化管理员账号\n" : "  ➜ 已有账号:   打开页面登录\n");
+    console.log(`  ➜ 元数据库:   ${DB_KIND === "postgres" ? "PostgreSQL" : "SQLite"}`);
+    console.log(firstRun ? "  ➜ 首次使用:   打开页面初始化管理员账号\n" : "  ➜ 已有账号:   打开页面登录\n");
   });
   server.requestTimeout = 0; // 大文件上传/下载可能持续很久，不设整体超时
   server.headersTimeout = 60_000;
@@ -143,7 +145,7 @@ export function start() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  start();
+  await start();
 }
 
 export default app;

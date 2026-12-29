@@ -3,8 +3,8 @@ import { quotaOf, usedBytesOf } from "./db.js";
 import { kindOf, previewKind } from "./media.js";
 import { decryptSecret } from "./utils.js";
 
-export function serializeUser(row, { withUsage = true } = {}) {
-  const quotaBytes = quotaOf(row);
+export async function serializeUser(row, { withUsage = true } = {}) {
+  const quotaBytes = await quotaOf(row);
   return {
     id: row.id,
     username: row.username,
@@ -13,7 +13,7 @@ export function serializeUser(row, { withUsage = true } = {}) {
     isAdmin: row.role === "admin",
     quotaBytes,
     quotaIsDefault: row.quota_bytes === null || row.quota_bytes === undefined,
-    usedBytes: withUsage ? usedBytesOf(row.id) : undefined,
+    usedBytes: withUsage ? await usedBytesOf(row.id) : undefined,
     disabled: !!row.disabled,
     createdAt: row.created_at,
     lastLoginAt: row.last_login_at || null,

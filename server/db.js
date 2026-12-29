@@ -1,40 +1,14 @@
-// SQLite 数据层：Node.js 用内置 node:sqlite，无需编译原生模块；
-// 在 Bun 运行时（如 Prisma Compute）自动回退到 bun:sqlite，接口保持一致
-let DatabaseSync;
-try {
-  ({ DatabaseSync } = await import("node:sqlite"));
-} catch {
-  const { Database } = await import("bun:sqlite");
-  DatabaseSync = class {
-    #db;
-    constructor(file) {
-      this.#db = new Database(file);
-    }
-    exec(sql) {
-      return this.#db.exec(sql);
-    }
-    prepare(sql) {
-      const stmt = this.#db.prepare(sql);
-      return {
-        run: (...args) => stmt.run(...args),
-        get: (...args) => stmt.get(...args),
-        all: (...args) => stmt.all(...args),
-      };
-    }
-    close() {
-      return this.#db.close();
-    }
-  };
-}
-import { DB_PATH, CHUNK_SIZE, MAX_UPLOAD_BYTES, DEFAULT_QUOTA_BYTES, TRASH_RETENTION_DAYS } from "./config.js";
+// 数据层：默认 SQLite（Node 用内置 node:sqlite，Bun 回退 bun:sqlite，零原生依赖）；
+// 设置 DATABASE_URL 后改用 PostgreSQL（Prisma Postgres 等），所有调用方统一 await
+import { DB_PATH, DATABASE_URL, CHUNK_SIZE, MAX_UPLOAD_BYTES, DEFAULT_QUOTA_BYTES, TRASH_RETENTION_DAYS } from "./config.js";
 import { nowIso } from "./utils.js";
 
-export const db = new DatabaseSync(DB_PATH);
-db.exec("PRAGMA journal_mode = WAL");
-db.exec("PRAGMA foreign_keys = ON");
-db.exec("PRAGMA busy_timeout = 5000");
+// 去掉可能误粘进来的首尾引号
+const PG_URL = DATABASE_URL.replace(/^["']|["']$/g, "").trim();
+export const DB_KIND = PG_URL ? "postgres" : "sqlite";
+export const isPostgres = DB_KIND === "postgres";
 
-db.exec(`
+const SQLITE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id            TEXT PRIMARY KEY,
   username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -142,7 +116,207 @@ CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-`);
+`;
+
+const PG_SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id            TEXT PRIMARY KEY,
+  username      TEXT NOT NULL,
+  display_name  TEXT NOT NULL DEFAULT '',
+  password_hash TEXT NOT NULL,
+  role          TEXT NOT NULL DEFAULT 'user',
+  quota_bytes   BIGINT,
+  disabled      INTEGER NOT NULL DEFAULT 0,
+  created_at    TEXT NOT NULL,
+  last_login_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username));
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  ip         TEXT,
+  user_agent TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS files (
+  id             TEXT PRIMARY KEY,
+  owner_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name           TEXT NOT NULL,
+  mime           TEXT NOT NULL DEFAULT 'application/octet-stream',
+  size           BIGINT NOT NULL,
+  storage_key    TEXT NOT NULL,
+  sha256         TEXT,
+  kind           TEXT NOT NULL DEFAULT 'other',
+  starred        INTEGER NOT NULL DEFAULT 0,
+  download_count BIGINT NOT NULL DEFAULT 0,
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL,
+  deleted_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_files_owner ON files(owner_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_files_created ON files(created_at);
+
+CREATE TABLE IF NOT EXISTS shares (
+  id             TEXT PRIMARY KEY,
+  file_id        TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  created_by     TEXT NOT NULL,
+  password_hash  TEXT,
+  password_enc   TEXT,
+  expires_at     TEXT,
+  max_downloads  BIGINT,
+  download_count BIGINT NOT NULL DEFAULT 0,
+  view_count     BIGINT NOT NULL DEFAULT 0,
+  disabled       INTEGER NOT NULL DEFAULT 0,
+  note           TEXT NOT NULL DEFAULT '',
+  created_at     TEXT NOT NULL,
+  last_access_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_shares_file ON shares(file_id);
+
+CREATE TABLE IF NOT EXISTS uploads (
+  id           TEXT PRIMARY KEY,
+  owner_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name         TEXT NOT NULL,
+  mime         TEXT NOT NULL,
+  size         BIGINT NOT NULL,
+  chunk_size   BIGINT NOT NULL,
+  total_chunks INTEGER NOT NULL,
+  created_at   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_uploads_owner ON uploads(owner_id);
+
+CREATE TABLE IF NOT EXISTS download_logs (
+  id         BIGSERIAL PRIMARY KEY,
+  file_id    TEXT NOT NULL,
+  share_id   TEXT,
+  kind       TEXT NOT NULL DEFAULT 'download',
+  ip         TEXT,
+  user_agent TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_logs_file ON download_logs(file_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_logs_time ON download_logs(created_at);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id         BIGSERIAL PRIMARY KEY,
+  user_id    TEXT,
+  action     TEXT NOT NULL,
+  detail     TEXT,
+  ip         TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_logs(created_at);
+
+CREATE TABLE IF NOT EXISTS api_tokens (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name         TEXT NOT NULL,
+  prefix       TEXT NOT NULL,
+  token_hash   TEXT NOT NULL UNIQUE,
+  created_at   TEXT NOT NULL,
+  last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_tokens_user ON api_tokens(user_id);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+`;
+
+// 把 SQL 里的 ? 占位符依次换成 PostgreSQL 的 $1, $2, ...
+function toPgSql(sql) {
+  let i = 0;
+  return sql.replace(/\?/g, () => `$${++i}`);
+}
+
+let sqlite = null;
+let pool = null;
+
+if (isPostgres) {
+  if (/^prisma\+postgres:\/\//i.test(PG_URL)) {
+    console.error("[db] DATABASE_URL 是 prisma+postgres:// 开头的 Prisma Accelerate 连接串，本程序需要使用标准 PostgreSQL 协议直连。");
+    console.error("[db] 请在 Prisma Console → 你的 Prisma Postgres → Connect to your database 里复制 postgres:// 开头的 Pooled 或 Direct 连接串（带 ?sslmode=require）。");
+    throw new Error("DATABASE_URL 格式不支持：需要 postgres:// 开头的标准 PostgreSQL 连接串");
+  }
+  const pgMod = await import("pg");
+  const pg = pgMod.default ?? pgMod;
+  // int8 / numeric 默认返回字符串，统一转成数字（COUNT、SUM 等）
+  pg.types.setTypeParser(20, (v) => Number(v));
+  pg.types.setTypeParser(1700, (v) => Number(v));
+  pool = new pg.Pool({
+    connectionString: PG_URL,
+    max: Number(process.env.PG_POOL_MAX) || 5,
+    idleTimeoutMillis: 15_000,
+    connectionTimeoutMillis: 15_000,
+  });
+  pool.on("error", (e) => console.error("[db] PostgreSQL 连接池错误:", e.message));
+  await pool.query(PG_SCHEMA);
+  console.log("[db] 使用 PostgreSQL 数据库");
+} else {
+  let DatabaseSync;
+  try {
+    ({ DatabaseSync } = await import("node:sqlite"));
+  } catch {
+    const { Database } = await import("bun:sqlite");
+    DatabaseSync = class {
+      #db;
+      constructor(file) {
+        this.#db = new Database(file);
+      }
+      exec(sql) {
+        return this.#db.exec(sql);
+      }
+      prepare(sql) {
+        const stmt = this.#db.prepare(sql);
+        return {
+          run: (...args) => stmt.run(...args),
+          get: (...args) => stmt.get(...args),
+          all: (...args) => stmt.all(...args),
+        };
+      }
+      close() {
+        return this.#db.close();
+      }
+    };
+  }
+  sqlite = new DatabaseSync(DB_PATH);
+  sqlite.exec("PRAGMA journal_mode = WAL");
+  sqlite.exec("PRAGMA foreign_keys = ON");
+  sqlite.exec("PRAGMA busy_timeout = 5000");
+  sqlite.exec(SQLITE_SCHEMA);
+}
+
+// 统一接口：本地 SQLite 同步返回，PostgreSQL 返回 Promise；调用方一律 await
+export const db = isPostgres
+  ? {
+      prepare(sql) {
+        const text = toPgSql(sql);
+        return {
+          async get(...params) {
+            const r = await pool.query(text, params);
+            return r.rows[0];
+          },
+          async all(...params) {
+            const r = await pool.query(text, params);
+            return r.rows;
+          },
+          async run(...params) {
+            const r = await pool.query(text, params);
+            return { changes: r.rowCount };
+          },
+        };
+      },
+      async exec(sql) {
+        await pool.query(sql);
+      },
+    }
+  : sqlite;
 
 // ---------- 站点设置 ----------
 const DEFAULT_SETTINGS = {
@@ -155,64 +329,71 @@ const DEFAULT_SETTINGS = {
   chunk_size: String(CHUNK_SIZE),
 };
 
-function seedSettings() {
-  const stmt = db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)");
-  for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) stmt.run(k, v);
+async function seedSettings() {
+  const stmt = db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING");
+  for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) await stmt.run(k, v);
 }
-seedSettings();
+await seedSettings();
 
-export function getSetting(key, fallback = null) {
-  const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(key);
+export async function getSetting(key, fallback = null) {
+  const row = await db.prepare("SELECT value FROM settings WHERE key = ?").get(key);
   return row ? row.value : fallback;
 }
 
-export function setSetting(key, value) {
-  db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, String(value));
+export async function setSetting(key, value) {
+  await db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, String(value));
 }
 
-export function getAllSettings() {
+export async function getAllSettings() {
   const out = { ...DEFAULT_SETTINGS };
-  for (const row of db.prepare("SELECT key, value FROM settings").all()) out[row.key] = row.value;
+  for (const row of await db.prepare("SELECT key, value FROM settings").all()) out[row.key] = row.value;
   return out;
 }
 
-export function intSetting(key, fallback) {
-  const n = Number(getSetting(key));
+export async function intSetting(key, fallback) {
+  const n = Number(await getSetting(key));
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
 /** 站点级上传上限与分块大小（管理员改设置后无需重启） */
-export const siteLimits = () => ({
-  maxUploadBytes: Math.max(1, intSetting("max_upload_bytes", MAX_UPLOAD_BYTES)),
-  defaultQuotaBytes: Math.max(0, intSetting("default_quota_bytes", DEFAULT_QUOTA_BYTES)),
-  chunkSize: Math.max(256 * 1024, intSetting("chunk_size", CHUNK_SIZE)),
-  trashRetentionDays: Math.max(1, intSetting("trash_retention_days", TRASH_RETENTION_DAYS)),
-});
+export async function siteLimits() {
+  return {
+    maxUploadBytes: Math.max(1, await intSetting("max_upload_bytes", MAX_UPLOAD_BYTES)),
+    defaultQuotaBytes: Math.max(0, await intSetting("default_quota_bytes", DEFAULT_QUOTA_BYTES)),
+    chunkSize: Math.max(256 * 1024, await intSetting("chunk_size", CHUNK_SIZE)),
+    trashRetentionDays: Math.max(1, await intSetting("trash_retention_days", TRASH_RETENTION_DAYS)),
+  };
+}
 
-export function audit(userId, action, detail = "", ip = "") {
+export async function audit(userId, action, detail = "", ip = "") {
   try {
-    db.prepare("INSERT INTO audit_logs (user_id, action, detail, ip, created_at) VALUES (?, ?, ?, ?, ?)")
+    await db.prepare("INSERT INTO audit_logs (user_id, action, detail, ip, created_at) VALUES (?, ?, ?, ?, ?)")
       .run(userId || null, action, String(detail).slice(0, 500), String(ip || "").slice(0, 64), nowIso());
   } catch (e) {
     console.error("[audit] 写入失败:", e.message);
   }
 }
 
-export function userCount() {
-  return db.prepare("SELECT COUNT(*) AS c FROM users").get().c;
+export async function userCount() {
+  return (await db.prepare("SELECT COUNT(*) AS c FROM users").get()).c;
 }
 
 /** 用户已用空间：未进回收站的文件之和 */
-export function usedBytesOf(userId) {
-  return db.prepare("SELECT COALESCE(SUM(size), 0) AS s FROM files WHERE owner_id = ? AND deleted_at IS NULL").get(userId).s;
+export async function usedBytesOf(userId) {
+  return (await db.prepare("SELECT COALESCE(SUM(size), 0) AS s FROM files WHERE owner_id = ? AND deleted_at IS NULL").get(userId)).s;
 }
 
 /** 用户的有效配额（字节）；0 表示不限制 */
-export function quotaOf(userRow) {
+export async function quotaOf(userRow) {
   if (userRow.quota_bytes !== null && userRow.quota_bytes !== undefined) return Number(userRow.quota_bytes);
-  return siteLimits().defaultQuotaBytes;
+  return (await siteLimits()).defaultQuotaBytes;
 }
 
-export function purgeExpiredSessions() {
-  db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(nowIso());
+export async function purgeExpiredSessions() {
+  await db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(nowIso());
+}
+
+export async function closeDb() {
+  if (isPostgres && pool) await pool.end();
+  else if (sqlite) sqlite.close();
 }

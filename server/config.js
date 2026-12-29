@@ -37,6 +37,9 @@ export const TMP_DIR = path.join(DATA_DIR, "tmp");
 export const DB_PATH = path.join(DATA_DIR, "omnishare.db");
 export const SECRET_PATH = path.join(DATA_DIR, "secret.key");
 
+// 设置 DATABASE_URL 后使用 PostgreSQL（Prisma Postgres 等）存元数据；不设置则用 DATA_DIR 里的 SQLite
+export const DATABASE_URL = (process.env.DATABASE_URL || "").trim();
+
 export const CHUNK_SIZE = Math.floor(num("CHUNK_SIZE_MB", 4) * 1024 * 1024);
 export const MAX_UPLOAD_BYTES = Math.floor(num("MAX_UPLOAD_MB", 2048) * 1024 * 1024);
 export const DEFAULT_QUOTA_BYTES = Math.floor(num("DEFAULT_QUOTA_MB", 10240) * 1024 * 1024);

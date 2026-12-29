@@ -3,39 +3,40 @@ import { Router } from "express";
 import { db } from "../db.js";
 import { requireAuth } from "../auth.js";
 import { shareStatus } from "../serialize.js";
+import { wrap } from "../utils.js";
 
 const router = Router();
 
-router.get("/stats", requireAuth, (req, res) => {
+router.get("/stats", requireAuth, wrap(async (req, res) => {
   const uid = req.user.id;
 
-  const agg = db.prepare(`
+  const agg = await db.prepare(`
     SELECT COUNT(*) AS c, COALESCE(SUM(size), 0) AS s, COALESCE(SUM(download_count), 0) AS d
     FROM files WHERE owner_id = ? AND deleted_at IS NULL
   `).get(uid);
-  const trash = db.prepare("SELECT COUNT(*) AS c, COALESCE(SUM(size), 0) AS s FROM files WHERE owner_id = ? AND deleted_at IS NOT NULL").get(uid);
-  const allDownloads = db.prepare("SELECT COALESCE(SUM(download_count), 0) AS d FROM files WHERE owner_id = ?").get(uid).d;
-  const shares = db.prepare("SELECT s.* FROM shares s JOIN files f ON f.id = s.file_id WHERE f.owner_id = ?").all(uid);
+  const trash = await db.prepare("SELECT COUNT(*) AS c, COALESCE(SUM(size), 0) AS s FROM files WHERE owner_id = ? AND deleted_at IS NOT NULL").get(uid);
+  const allDownloads = (await db.prepare("SELECT COALESCE(SUM(download_count), 0) AS d FROM files WHERE owner_id = ?").get(uid)).d;
+  const shares = await db.prepare("SELECT s.* FROM shares s JOIN files f ON f.id = s.file_id WHERE f.owner_id = ?").all(uid);
   const activeShares = shares.filter((s) => shareStatus(s) === "active").length;
   const totalViews = shares.reduce((a, s) => a + Number(s.view_count || 0), 0);
 
   const since7 = new Date(Date.now() - 7 * 86400_000).toISOString();
-  const downloads7d = db.prepare(`
+  const downloads7d = (await db.prepare(`
     SELECT COUNT(*) AS c FROM download_logs l JOIN files f ON f.id = l.file_id
     WHERE f.owner_id = ? AND l.kind = 'download' AND l.created_at >= ?
-  `).get(uid, since7).c;
+  `).get(uid, since7)).c;
 
-  const kinds = db.prepare(`
+  const kinds = (await db.prepare(`
     SELECT kind, COUNT(*) AS c, COALESCE(SUM(size), 0) AS s FROM files
     WHERE owner_id = ? AND deleted_at IS NULL GROUP BY kind ORDER BY s DESC
-  `).all(uid).map((k) => ({ kind: k.kind, count: Number(k.c), size: Number(k.s) }));
+  `).all(uid)).map((k) => ({ kind: k.kind, count: Number(k.c), size: Number(k.s) }));
 
   const since14 = new Date(Date.now() - 13 * 86400_000).toISOString().slice(0, 10);
-  const upRows = db.prepare(`
+  const upRows = await db.prepare(`
     SELECT substr(created_at, 1, 10) AS d, COUNT(*) AS c, COALESCE(SUM(size), 0) AS s
     FROM files WHERE owner_id = ? AND created_at >= ? GROUP BY d
   `).all(uid, since14);
-  const downRows = db.prepare(`
+  const downRows = await db.prepare(`
     SELECT substr(l.created_at, 1, 10) AS d, COUNT(*) AS c
     FROM download_logs l JOIN files f ON f.id = l.file_id
     WHERE f.owner_id = ? AND l.kind = 'download' AND l.created_at >= ? GROUP BY d
@@ -61,6 +62,6 @@ router.get("/stats", requireAuth, (req, res) => {
     kinds,
     trend,
   });
-});
+}));
 
 export default router;

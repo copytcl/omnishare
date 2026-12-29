@@ -20,6 +20,8 @@ services:
       TRUST_PROXY: "0"
       # 通过 HTTPS 访问时设为 "1"
       COOKIE_SECURE: "0"
+      # 可选：PostgreSQL 数据库（Prisma Postgres / 自建 PG），填了后元数据改存 PostgreSQL
+      # DATABASE_URL: "postgres://user:password@host:5432/omnishare?sslmode=require"
       # 可选：S3 兼容对象存储（Prisma Object Store 等），四项都填后文件本体改存桶里
       # S3_ENDPOINT: "https://..."
       # S3_BUCKET: "..."

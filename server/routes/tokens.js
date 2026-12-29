@@ -17,20 +17,20 @@ import { TMP_DIR } from "../config.js";
 export const tokensRouter = Router();
 tokensRouter.use(requireAuth);
 
-tokensRouter.get("/", wrap((req, res) => {
-  const rows = db.prepare("SELECT * FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC").all(req.user.id);
+tokensRouter.get("/", wrap(async (req, res) => {
+  const rows = await db.prepare("SELECT * FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC").all(req.user.id);
   res.json({ tokens: rows.map((t) => ({ id: t.id, name: t.name, prefix: t.prefix, createdAt: t.created_at, lastUsedAt: t.last_used_at })) });
 }));
 
-tokensRouter.post("/", wrap((req, res) => {
+tokensRouter.post("/", wrap(async (req, res) => {
   const name = String(req.body?.name || "").trim().slice(0, 40) || "默认令牌";
-  const { id, token } = createApiToken(req.user.id, name);
+  const { id, token } = await createApiToken(req.user.id, name);
   audit(req.user.id, "token.create", `创建 API 令牌：${name}`, clientIp(req));
   res.status(201).json({ id, token, name, prefix: token.slice(0, 10) + "…", createdAt: nowIso() });
 }));
 
-tokensRouter.delete("/:id", wrap((req, res) => {
-  const r = db.prepare("DELETE FROM api_tokens WHERE id = ? AND user_id = ?").run(req.params.id, req.user.id);
+tokensRouter.delete("/:id", wrap(async (req, res) => {
+  const r = await db.prepare("DELETE FROM api_tokens WHERE id = ? AND user_id = ?").run(req.params.id, req.user.id);
   if (!r.changes) throw new HttpError(404, "令牌不存在");
   res.json({ ok: true });
 }));
@@ -39,17 +39,17 @@ tokensRouter.delete("/:id", wrap((req, res) => {
 export const v1Router = Router();
 v1Router.use(requireAuthOrToken);
 
-v1Router.get("/me", wrap((req, res) => {
-  res.json({ user: serializeUser(req.user), site: { name: getSetting("site_name", "OmniShare") }, limits: siteLimits() });
+v1Router.get("/me", wrap(async (req, res) => {
+  res.json({ user: await serializeUser(req.user), site: { name: await getSetting("site_name", "OmniShare") }, limits: await siteLimits() });
 }));
 
-v1Router.get("/files", wrap((req, res) => {
+v1Router.get("/files", wrap(async (req, res) => {
   const q = String(req.query.q || "").trim();
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
   const params = [req.user.id];
   let where = "owner_id = ? AND deleted_at IS NULL";
   if (q) { where += " AND name LIKE ? ESCAPE '\\'"; params.push(likePattern(q)); }
-  const rows = db.prepare(`SELECT * FROM files WHERE ${where} ORDER BY created_at DESC LIMIT ?`).all(...params, limit);
+  const rows = await db.prepare(`SELECT * FROM files WHERE ${where} ORDER BY created_at DESC LIMIT ?`).all(...params, limit);
   res.json({ items: rows.map((r) => ({ ...serializeFile(r), rawUrl: `/api/v1/files/${r.id}/raw`, downloadUrl: `/api/v1/files/${r.id}/download` })) });
 }));
 
@@ -63,10 +63,10 @@ v1Router.post("/upload", wrap(async (req, res) => {
   const declared = Number(req.headers["content-length"]);
   if (!Number.isInteger(declared) || declared < 1) throw new HttpError(411, "需要 Content-Length 请求头（curl -T 会自动携带），且不支持空文件");
 
-  const limits = siteLimits();
+  const limits = await siteLimits();
   if (declared > limits.maxUploadBytes) throw new HttpError(413, `单个文件不能超过 ${formatBytes(limits.maxUploadBytes)}`);
-  const quota = quotaOf(req.user);
-  const used = usedBytesOf(req.user.id) + db.prepare("SELECT COALESCE(SUM(size),0) AS s FROM uploads WHERE owner_id = ?").get(req.user.id).s;
+  const quota = await quotaOf(req.user);
+  const used = (await usedBytesOf(req.user.id)) + (await db.prepare("SELECT COALESCE(SUM(size),0) AS s FROM uploads WHERE owner_id = ?").get(req.user.id)).s;
   if (quota > 0 && used + declared > quota) throw new HttpError(413, `存储空间不足：剩余 ${formatBytes(Math.max(0, quota - used))}`);
 
   const id = newId(16);
@@ -104,42 +104,42 @@ v1Router.post("/upload", wrap(async (req, res) => {
   }
 
   const now = nowIso();
-  db.prepare("INSERT INTO files (id, owner_id, name, mime, size, storage_key, sha256, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+  await db.prepare("INSERT INTO files (id, owner_id, name, mime, size, storage_key, sha256, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(id, req.user.id, name, mime, declared, key, hash.digest("hex"), kindOf(name, mime), now, now);
   audit(req.user.id, "file.upload", `API 上传文件：${name}（${formatBytes(declared)}）`, clientIp(req));
 
-  const row = db.prepare("SELECT * FROM files WHERE id = ?").get(id);
+  const row = await db.prepare("SELECT * FROM files WHERE id = ?").get(id);
   const out = { file: { ...serializeFile(row), downloadUrl: `/api/v1/files/${id}/download` } };
 
   // ?share=1 时顺手生成一条永久分享链接
   if (req.query.share === "1") {
     let sid = newId(10);
-    while (db.prepare("SELECT 1 FROM shares WHERE id = ?").get(sid)) sid = newId(10);
-    db.prepare("INSERT INTO shares (id, file_id, created_by, created_at) VALUES (?, ?, ?, ?)").run(sid, id, req.user.id, now);
-    out.share = serializeShare(db.prepare("SELECT * FROM shares WHERE id = ?").get(sid), baseUrlOf(req));
+    while (await db.prepare("SELECT 1 FROM shares WHERE id = ?").get(sid)) sid = newId(10);
+    await db.prepare("INSERT INTO shares (id, file_id, created_by, created_at) VALUES (?, ?, ?, ?)").run(sid, id, req.user.id, now);
+    out.share = serializeShare(await db.prepare("SELECT * FROM shares WHERE id = ?").get(sid), baseUrlOf(req));
   }
   res.status(201).json(out);
 }));
 
-v1Router.post("/files/:id/share", wrap((req, res) => {
-  const file = db.prepare("SELECT * FROM files WHERE id = ? AND owner_id = ? AND deleted_at IS NULL").get(req.params.id, req.user.id);
+v1Router.post("/files/:id/share", wrap(async (req, res) => {
+  const file = await db.prepare("SELECT * FROM files WHERE id = ? AND owner_id = ? AND deleted_at IS NULL").get(req.params.id, req.user.id);
   if (!file) throw new HttpError(404, "文件不存在");
   let sid = newId(10);
-  while (db.prepare("SELECT 1 FROM shares WHERE id = ?").get(sid)) sid = newId(10);
-  db.prepare("INSERT INTO shares (id, file_id, created_by, created_at) VALUES (?, ?, ?, ?)").run(sid, file.id, req.user.id, nowIso());
-  res.status(201).json({ share: serializeShare(db.prepare("SELECT * FROM shares WHERE id = ?").get(sid), baseUrlOf(req)) });
+  while (await db.prepare("SELECT 1 FROM shares WHERE id = ?").get(sid)) sid = newId(10);
+  await db.prepare("INSERT INTO shares (id, file_id, created_by, created_at) VALUES (?, ?, ?, ?)").run(sid, file.id, req.user.id, nowIso());
+  res.status(201).json({ share: serializeShare(await db.prepare("SELECT * FROM shares WHERE id = ?").get(sid), baseUrlOf(req)) });
 }));
 
-v1Router.delete("/files/:id", wrap((req, res) => {
-  const row = db.prepare("SELECT * FROM files WHERE id = ? AND owner_id = ?").get(req.params.id, req.user.id);
+v1Router.delete("/files/:id", wrap(async (req, res) => {
+  const row = await db.prepare("SELECT * FROM files WHERE id = ? AND owner_id = ?").get(req.params.id, req.user.id);
   if (!row) throw new HttpError(404, "文件不存在");
-  db.prepare("UPDATE files SET deleted_at = ?, updated_at = ? WHERE id = ?").run(nowIso(), nowIso(), row.id);
+  await db.prepare("UPDATE files SET deleted_at = ?, updated_at = ? WHERE id = ?").run(nowIso(), nowIso(), row.id);
   res.json({ ok: true, message: "已移入回收站" });
 }));
 
 // v1 文件下载/预览（令牌或会话均可）
 async function sendV1File(req, res, inline) {
-  const row = db.prepare("SELECT * FROM files WHERE id = ? AND owner_id = ?").get(req.params.id, req.user.id);
+  const row = await db.prepare("SELECT * FROM files WHERE id = ? AND owner_id = ?").get(req.params.id, req.user.id);
   if (!row || row.deleted_at) throw new HttpError(404, "文件不存在");
   await streamFile(req, res, { key: row.storage_key, size: row.size, mime: row.mime, filename: row.name, inline });
 }

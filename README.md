@@ -3,7 +3,7 @@
 > 上传文件 → 生成分享链接 → 在线预览 → 下载。
 > 这是对 [KJGX66F/prisma-fileshare](https://github.com/KJGX66F/prisma-fileshare) 的**更全面复刻版**：保留它全部核心体验（拖拽上传、`/f/:id` 分享落地页、`?dl=1` 直链、分享密码、浏览器端 15+ 格式在线预览），并扩展了**多用户与配额、分块断点续传、可管理的多条分享链接（密码 / 到期 / 下载上限 / 停用）、回收站、收藏、API 令牌与开放 v1 API、管理后台、审计日志与统计**，一条命令即可自托管。
 
-- 技术栈：**Node.js 22+（内置 `node:sqlite`，零原生依赖；Bun 运行时自动回退 `bun:sqlite`）+ Express 5 + 本地磁盘 / S3 兼容对象存储（Prisma Object Store 等）+ 无构建步骤的原生 JS 单页应用**
+- 技术栈：**Node.js 22+（内置 `node:sqlite`，零原生依赖；Bun 运行时自动回退 `bun:sqlite`）+ Express 5 + 本地磁盘 / S3 兼容对象存储（Prisma Object Store 等）+ 元数据库可选 SQLite 或 PostgreSQL（Prisma Postgres）+ 无构建步骤的原生 JS 单页应用**
 - 所有第三方预览库都从本机 `node_modules` 白名单分发（`/vendor/*`），**不依赖任何外部 CDN**
 - 数据 100% 在自己的服务器上：`data/omnishare.db` + `data/files/`
 
@@ -38,6 +38,7 @@
 - 单文件默认上限 2 GB（管理后台可调 1 MB–100 GB）；上传大小校验、配额校验、SHA-256 落库
 - 下载支持 HTTP `Range`（拖动进度条 / 断点下载）、`HEAD`、RFC 5987 中文文件名、按类型设置安全响应头（HTML/SVG 等走 `Content-Security-Policy: sandbox`）
 - **文件存储可选本地磁盘或 S3 兼容对象存储**：设置 `S3_*` 环境变量后，文件本体改存 S3 桶（Prisma Object Store / MinIO / R2 / AWS S3），上传 / Range 预览 / 下载 / ZIP 打包 / 删除全部走对象存储
+- **元数据库可选 SQLite 或 PostgreSQL（Prisma Postgres）**：设置 `DATABASE_URL` 即自动切换到 PostgreSQL 并自动建表（账号、文件记录、分享链接、审计全部持久化）；不设置则使用零依赖的 SQLite 文件
 
 **文件管理**
 
@@ -107,7 +108,7 @@
 | 单文件分享密码（可查看原文） | ✅ | ✅（每条链接独立） |
 | 浏览器端 15+ 格式预览（含 HEIC/TIFF/EPUB/Office/ZIP） | ✅ | ✅ |
 | 单文件上限 1 GB | ✅ | ✅ 默认 2 GB，可调 |
-| 存储后端 | S3 + Postgres + Prisma | 本地磁盘 **或 S3 兼容对象存储**（Prisma Object Store / MinIO / R2 / AWS S3）+ 内置 SQLite（零原生依赖，单目录备份） |
+| 存储后端 | S3 + Postgres + Prisma | 本地磁盘 **或 S3 兼容对象存储**（Prisma Object Store / MinIO / R2 / AWS S3）+ 内置 SQLite **或 PostgreSQL（Prisma Postgres 等）** |
 | 站点访问密码 | ✅ | 多用户账号体系 + 开放注册 / 邀请码 |
 | **一个文件多条分享链接**（各自密码 / 有效期 / 下载上限 / 停用 / 备注） | ❌ 单文件一条 | ✅ |
 | **分块上传 + 断点续传**（暂停 / 刷新后继续） | ❌ | ✅ |
@@ -239,11 +240,19 @@ Prisma Compute 免费档就能跑（每月 100 万次请求、360 GB·小时内�
 
    把这 5 个变量和上面表格里的 8 个一起填进同一个 Variables 列表即可；不建桶、不填 `S3_*` 也能跑（文件存实例本地，重新部署会丢）。
 
-4. 点 **Deploy**，等状态变成 Live，打开分配的 `*.prisma.build` 域名按引导创建管理员即可。
+4. **（强烈推荐）把元数据库换成 Prisma Postgres**：在 Prisma Console 里给项目创建一个 **Prisma Postgres** 数据库 → 在该数据库页面点 **Connect to your database** → 点 **Generate new connection string** → 复制 `postgres://` 开头的那一条（**Pooled** 或 **Direct** 都可以，二者都带 `?sslmode=require`）→ 在 Variables 里加一行：
 
-> **重要限制**：Prisma Compute 没有持久文件系统（官方文档明确说明）。配置 `S3_*` 之后，**上传的文件本体持久保存在桶里**，重新部署不会丢；但 SQLite 数据库（账号、分享链接等元数据）仍在 `/tmp/omnishare`，重新部署后账号和分享记录会重置（桶里的文件还在，但需要重新上传/关联）。要长期完整使用请用下面的 Docker / VPS 部署。
+| 变量 | 填什么 |
+| --- | --- |
+| `DATABASE_URL` | `postgres://...` 开头的连接串（整条原样粘贴，含 `?sslmode=require`） |
+
+   设置 `DATABASE_URL` 后，账号、会话、文件记录、分享链接、审计日志等元数据全部存进 Prisma Postgres，首次启动自动建表，**重新部署不会再丢**。注意不要填成 `prisma+postgres://` 开头的 Accelerate 串（本程序用标准 PostgreSQL 协议直连，启动时会给出明确提示）。
+
+5. 点 **Deploy**，等状态变成 Live，打开分配的 `*.prisma.build` 域名按引导创建管理员即可。
+
+> **关于持久化**：Prisma Compute 没有持久文件系统（官方文档明确说明）。同时配置 `S3_*`（文件本体）和 `DATABASE_URL`（元数据）后，整个站点**重新部署不丢任何数据**；只有临时分块目录 `/tmp/omnishare` 在部署期间是临时的。如果只配了 S3 没配 `DATABASE_URL`，SQLite 数据库（账号、分享记录等）仍在 `/tmp/omnishare`，重新部署会重置。
 >
-> 兼容性：Prisma Compute 的运行时是 Bun（不是 Node）。本项目已做兼容：`server/db.js` 在 `node:sqlite` 不可用时自动回退到 `bun:sqlite`；已用 Bun 1.3.3 跑通全部 21 组测试（本地存储 14 组 + S3 模拟 7 组）。
+> 兼容性：Prisma Compute 的运行时是 Bun（不是 Node）。本项目已做兼容：`server/db.js` 在 `node:sqlite` 不可用时自动回退到 `bun:sqlite`（配置 `DATABASE_URL` 时用纯 JS 的 `pg` 驱动，Node 和 Bun 通用）；已用 Bun 1.3.3 跑通全部 21 组测试（本地存储 14 组 + S3 模拟 7 组），并用真实 PostgreSQL 跑通全部 21 组用例。
 
 ---
 
@@ -255,7 +264,8 @@ Prisma Compute 免费档就能跑（每月 100 万次请求、360 GB·小时内�
 | --- | --- | --- |
 | `PORT` | `3000` | 监听端口 |
 | `HOST` | `0.0.0.0` | 监听地址 |
-| `DATA_DIR` | `./data` | 数据目录：`omnishare.db` 数据库、`secret.key` 密钥、`files/` 文件本体、`tmp/` 上传临时分块 |
+| `DATA_DIR` | `./data` | 数据目录：`omnishare.db` 数据库（未设置 `DATABASE_URL` 时）、`secret.key` 密钥、`files/` 文件本体、`tmp/` 上传临时分块 |
+| `DATABASE_URL` | 不设置 | PostgreSQL 连接串（如 Prisma Postgres 的 `postgres://USER:PASSWORD@pooled.db.prisma.io:5432/postgres?sslmode=require`）；设置后元数据改存 PostgreSQL 并自动建表，不设置则用 `DATA_DIR` 里的 SQLite |
 | `MAX_UPLOAD_MB` | `2048` | 单文件大小上限（MB），仅首次启动时写入默认设置，之后可在管理后台修改 |
 | `DEFAULT_QUOTA_MB` | `10240` | 新用户默认配额（MB），`0` 表示不限制；之后可在管理后台修改 |
 | `CHUNK_SIZE_MB` | `4` | 分块大小（MB），影响之后新开始的上传任务 |
@@ -269,7 +279,9 @@ Prisma Compute 免费档就能跑（每月 100 万次请求、360 GB·小时内�
 | `S3_FORCE_PATH_STYLE` | `1` | `1` = 路径风格（`endpoint/bucket/key`），`0` = 虚拟主机风格 |
 | `S3_PREFIX` | 空 | 对象键前缀（例如 `omnishare`） |
 
-**对象存储（可选）**：`S3_ENDPOINT`、`S3_BUCKET`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` 四项都设置后，文件本体（上传 / 预览 / Range / 下载 / ZIP 打包 / 删除）全部改走 S3 兼容对象存储，本地 `DATA_DIR/files` 不再保存文件；不设置则仍使用本地磁盘，行为不变。可接 Prisma Object Store（在 Prisma Console 建 Bucket → Mint access key 拿到 endpoint / bucketName / accessKeyId / secretAccessKey），也可接 MinIO、Cloudflare R2、AWS S3 等任意 S3 兼容服务。SQLite 数据库仍保存在 `DATA_DIR`。
+**对象存储（可选）**：`S3_ENDPOINT`、`S3_BUCKET`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` 四项都设置后，文件本体（上传 / 预览 / Range / 下载 / ZIP 打包 / 删除）全部改走 S3 兼容对象存储，本地 `DATA_DIR/files` 不再保存文件；不设置则仍使用本地磁盘，行为不变。可接 Prisma Object Store（在 Prisma Console 建 Bucket → Mint access key 拿到 endpoint / bucketName / accessKeyId / secretAccessKey），也可接 MinIO、Cloudflare R2、AWS S3 等任意 S3 兼容服务。
+
+**PostgreSQL 数据库（可选）**：设置 `DATABASE_URL` 后，元数据（账号、会话、文件记录、分享链接、上传任务、下载日志、审计、令牌、站点设置）改存 PostgreSQL，启动时自动建表，无需手动执行 SQL。可接 **Prisma Postgres**（Console → Connect to your database → 生成连接串，复制 `postgres://` 开头的那条）、Neon、Supabase 或自建 PostgreSQL（`postgres://user:pass@host:5432/dbname`）。`pg` 驱动为纯 JS，Node 与 Bun 通用；空闲连接 15 秒自动释放，适配 Prisma Postgres 的空闲断开策略。不设置则仍使用 `DATA_DIR/omnishare.db` 的 SQLite，行为不变。
 
 **运行期设置（管理后台 → 站点设置，存入数据库、立即生效）**：站点名称、开放注册、邀请码、单文件上限（1 MB–100 GB）、新用户默认配额（0–100 TB）、回收站保留天数（1–3650）、上传分块大小（256 KB–64 MB）。
 
@@ -411,7 +423,7 @@ omnishare/
 ├── server/
 │   ├── index.js            # 应用组装：安全头、静态资源、/vendor 白名单、路由挂载、错误处理、维护任务
 │   ├── config.js           # 环境变量 / .env 解析、目录与密钥
-│   ├── db.js               # SQLite 表结构、设置、配额、审计（node:sqlite / bun:sqlite 双运行时）
+│   ├── db.js               # 数据层：SQLite（node:sqlite / bun:sqlite 双运行时）或 PostgreSQL（DATABASE_URL，pg 驱动），含表结构、设置、配额、审计
 │   ├── auth.js             # 会话、限流、CSRF、分享解锁 Cookie、API 令牌
 │   ├── storage.js          # 文件存储层：本地磁盘 / S3 兼容对象存储（Range / HEAD / CSP sandbox）
 │   ├── media.js            # 扩展名 → 预览类型 / 文件大类 / MIME
@@ -430,6 +442,7 @@ omnishare/
 ├── scripts/seed-demo.js    # 生成演示数据（含迷你 PNG 生成器）
 ├── test/smoke.test.js      # 本地存储冒烟测试（真实启动服务，14 组用例）
 ├── test/s3.test.js         # S3 存储后端测试（内存版 S3 服务，7 组用例）
+├── test/pg-helper.js       # 可选：设置 TEST_DATABASE_URL 后让测试改跑 PostgreSQL 后端
 ├── screenshots/            # Playwright 实拍界面截图
 ├── Dockerfile / docker-compose.yml / .dockerignore
 ├── .env.example / .gitignore
@@ -441,7 +454,7 @@ omnishare/
 
 ```
 data/
-├── omnishare.db      # SQLite（WAL 模式）：用户、会话、文件、分享、上传任务、下载日志、审计、令牌、设置
+├── omnishare.db      # SQLite（WAL 模式；设置 DATABASE_URL 后不再使用）：用户、会话、文件、分享、上传任务、下载日志、审计、令牌、设置
 ├── secret.key        # 服务器密钥（AES-256-GCM 加密存储分享密码原文），务必和数据库一起备份
 ├── files/ab/<id>     # 文件本体（按 id 前两位分目录）
 └── tmp/<uploadId>/   # 上传中的分块临时目录
@@ -474,6 +487,14 @@ npm test
 
 `test/s3.test.js` 启动一个内存版 S3 兼容服务（实现 PUT / 带 Range 的 GET / HEAD / DELETE），设置 `S3_*` 环境变量后加载应用，再覆盖 7 组用例：S3 后端启用、分块上传后对象带前缀写入桶且本地不留文件、Range/HEAD/下载、公开分享页、ZIP 从 S3 读流、v1 API 上传/下载/彻底删除同步删桶对象、桶中对象缺失时返回 404。`npm test` 共 21 个用例全部通过；Bun 1.3.3 下逐个文件运行也都通过。
 
+**PostgreSQL 后端测试**：设置 `TEST_DATABASE_URL` 指向一个**测试专用** PostgreSQL 库（会清空其 `public` schema），同一套 21 组用例会改跑 PostgreSQL 后端（工作区外网不可用时可用 `embedded-postgres` 起一个本地 PostgreSQL）：
+
+```bash
+TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/omnishare_test npm test -- --test-concurrency=1
+```
+
+21 组用例已用真实 PostgreSQL（19.0，embedded-postgres 官方二进制）验证全部通过，Node 22 与 Bun 1.3.3 均通过；SQL 只使用 PostgreSQL 12+ 标准语法。
+
 此外，界面部分用 Playwright（Chromium）对真实实例做过端到端验证并拍摄了 `screenshots/` 中的全部截图，覆盖：初始化 → 登录 → 分块上传（600 KB / 3 MB / 12 块）→ 暂停（服务端已保存 6/12 块）→ 继续 → 刷新页面后选择原文件续传 → 图片 / Markdown / JSON 预览 → 创建带密码分享 → 密码页解锁 → 分享页渲染 → 回收站恢复 → 管理员新建用户 → 普通用户登录 → 移动端布局 → 浅色主题切换。
 
 ---
@@ -492,10 +513,10 @@ npm test
 
 ## 已知限制与路线图
 
-- 文件存储支持本地磁盘或 S3 兼容对象存储；数据库仍是单机 SQLite（Prisma Compute 免费档没有持久磁盘，元数据会随重新部署重置）
+- 文件存储支持本地磁盘或 S3 兼容对象存储；元数据库支持 SQLite（默认）或 PostgreSQL（设置 `DATABASE_URL`，如 Prisma Postgres）——同时配置 S3 + `DATABASE_URL` 后，Prisma Compute 上重新部署也不会丢数据
 - 对象存储模式下上传合并仍需要本地临时目录（`DATA_DIR/tmp`）中转
 - Prisma Compute 免费档没有持久磁盘，只适合演示；长期使用请用 Docker / VPS（见「Prisma Compute 部署」）
-- 数据库为单个 SQLite 文件（适合个人 / 小团队）；不支持多实例水平扩展
+- 默认数据库为单个 SQLite 文件（适合个人 / 小团队）；需要多实例水平扩展或托管持久化时请设置 `DATABASE_URL` 切到 PostgreSQL
 - `/api/v1/upload` 为单请求流式上传，不支持分块续传（浏览器端上传才支持分块 + 断点续传）
 - 大文档（> 50 MB）在分享页不会自动预览（仍可下载）；PPTX 最多渲染 80 页
 - 暂无邮件通知、团队空间、WebDAV；欢迎按 `server/routes` + `public/assets/app.js` 的模块化结构继续扩展

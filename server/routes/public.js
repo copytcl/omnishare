@@ -10,9 +10,9 @@ import { previewKind, mimeFor } from "../media.js";
 
 const router = Router();
 
-function findShare(token) {
+async function findShare(token) {
   if (!/^[a-z0-9]{6,32}$/.test(String(token))) return null;
-  return db.prepare(`
+  return await db.prepare(`
     SELECT s.*,
            f.name AS file_name, f.mime AS file_mime, f.size AS file_size, f.created_at AS file_created_at,
            f.storage_key AS storage_key, f.deleted_at AS file_deleted_at,
@@ -46,8 +46,8 @@ function shareProblem(share) {
   return null;
 }
 
-function sendProblem(res, problem) {
-  res.status(problem.status).type("html").send(shareStatusPage({ siteName: siteName(), ...problem }));
+async function sendProblem(res, problem) {
+  res.status(problem.status).type("html").send(shareStatusPage({ siteName: await siteName(), ...problem }));
 }
 
 function needsPassword(req, share) {
@@ -57,9 +57,9 @@ function needsPassword(req, share) {
 async function doDownload(req, res, share) {
   if (req.method !== "HEAD") {
     const now = nowIso();
-    db.prepare("UPDATE shares SET download_count = download_count + 1, last_access_at = ? WHERE id = ?").run(now, share.id);
-    db.prepare("UPDATE files SET download_count = download_count + 1 WHERE id = ?").run(share.file_id);
-    db.prepare("INSERT INTO download_logs (file_id, share_id, kind, ip, user_agent, created_at) VALUES (?, ?, 'download', ?, ?, ?)")
+    await db.prepare("UPDATE shares SET download_count = download_count + 1, last_access_at = ? WHERE id = ?").run(now, share.id);
+    await db.prepare("UPDATE files SET download_count = download_count + 1 WHERE id = ?").run(share.file_id);
+    await db.prepare("INSERT INTO download_logs (file_id, share_id, kind, ip, user_agent, created_at) VALUES (?, ?, 'download', ?, ?, ?)")
       .run(share.file_id, share.id, clientIp(req), String(req.headers["user-agent"] || "").slice(0, 300), now);
   }
   await streamFile(req, res, {
@@ -72,31 +72,31 @@ async function doDownload(req, res, share) {
 }
 
 // 分享落地页（?dl=1 直接下载）
-router.get("/f/:token", wrap((req, res) => {
+router.get("/f/:token", wrap(async (req, res) => {
   res.set("Cache-Control", "no-store");
-  const share = findShare(req.params.token);
+  const share = await findShare(req.params.token);
   if (!share) {
-    return sendProblem(res, { status: 404, icon: "ghost", title: "分享链接不存在", message: "链接可能输入有误，或分享已被撤销。" });
+    return await sendProblem(res, { status: 404, icon: "ghost", title: "分享链接不存在", message: "链接可能输入有误，或分享已被撤销。" });
   }
   const problem = shareProblem(share);
-  if (problem) return sendProblem(res, problem);
+  if (problem) return await sendProblem(res, problem);
 
   const wantsDownload = req.query.dl === "1";
   const next = wantsDownload ? "dl" : "";
 
   if (needsPassword(req, share)) {
     return res.status(401).type("html").send(sharePasswordPage({
-      siteName: siteName(), share, fileName: share.file_name, fileSize: share.file_size, next,
+      siteName: await siteName(), share, fileName: share.file_name, fileSize: share.file_size, next,
     }));
   }
-  if (wantsDownload) return doDownload(req, res, share);
+  if (wantsDownload) return await doDownload(req, res, share);
 
-  db.prepare("UPDATE shares SET view_count = view_count + 1, last_access_at = ? WHERE id = ?").run(nowIso(), share.id);
-  db.prepare("INSERT INTO download_logs (file_id, share_id, kind, ip, user_agent, created_at) VALUES (?, ?, 'view', ?, ?, ?)")
+  await db.prepare("UPDATE shares SET view_count = view_count + 1, last_access_at = ? WHERE id = ?").run(nowIso(), share.id);
+  await db.prepare("INSERT INTO download_logs (file_id, share_id, kind, ip, user_agent, created_at) VALUES (?, ?, 'view', ?, ?, ?)")
     .run(share.file_id, share.id, clientIp(req), String(req.headers["user-agent"] || "").slice(0, 300), nowIso());
 
   res.type("html").send(sharePage({
-    siteName: siteName(),
+    siteName: await siteName(),
     share,
     file: { name: share.file_name, mime: share.file_mime, size: share.file_size, created_at: share.file_created_at },
     ownerName: share.owner_display_name || share.owner_username || "匿名用户",
@@ -105,26 +105,26 @@ router.get("/f/:token", wrap((req, res) => {
 }));
 
 // 密码验证
-router.post("/f/:token/unlock", wrap((req, res) => {
+router.post("/f/:token/unlock", wrap(async (req, res) => {
   res.set("Cache-Control", "no-store");
-  const share = findShare(req.params.token);
+  const share = await findShare(req.params.token);
   if (!share) {
-    return sendProblem(res, { status: 404, icon: "ghost", title: "分享链接不存在", message: "链接可能输入有误，或分享已被撤销。" });
+    return await sendProblem(res, { status: 404, icon: "ghost", title: "分享链接不存在", message: "链接可能输入有误，或分享已被撤销。" });
   }
   const problem = shareProblem(share);
-  if (problem) return sendProblem(res, problem);
+  if (problem) return await sendProblem(res, problem);
 
   const next = String(req.body?.next || "") === "dl" ? "dl" : "";
   const key = `${clientIp(req)}|${share.id}`;
   if (!unlockLimiter.hit(key)) {
     return res.status(429).type("html").send(sharePasswordPage({
-      siteName: siteName(), share, fileName: share.file_name, fileSize: share.file_size, next, wrong: true, tooMany: true,
+      siteName: await siteName(), share, fileName: share.file_name, fileSize: share.file_size, next, wrong: true, tooMany: true,
     }));
   }
   const password = String(req.body?.password ?? "");
   if (!share.password_hash || !verifyPassword(password, share.password_hash)) {
     return res.status(401).type("html").send(sharePasswordPage({
-      siteName: siteName(), share, fileName: share.file_name, fileSize: share.file_size, next, wrong: true,
+      siteName: await siteName(), share, fileName: share.file_name, fileSize: share.file_size, next, wrong: true,
     }));
   }
   unlockLimiter.reset(key);
@@ -134,19 +134,19 @@ router.post("/f/:token/unlock", wrap((req, res) => {
 
 // 下载（按钮 / 下载地址）
 router.get("/f/:token/download", wrap(async (req, res) => {
-  const share = findShare(req.params.token);
+  const share = await findShare(req.params.token);
   if (!share) {
-    return sendProblem(res, { status: 404, icon: "ghost", title: "分享链接不存在", message: "链接可能输入有误，或分享已被撤销。" });
+    return await sendProblem(res, { status: 404, icon: "ghost", title: "分享链接不存在", message: "链接可能输入有误，或分享已被撤销。" });
   }
   const problem = shareProblem(share);
-  if (problem) return sendProblem(res, problem);
+  if (problem) return await sendProblem(res, problem);
   if (needsPassword(req, share)) return res.redirect(302, `/f/${share.id}`);
   await doDownload(req, res, share);
 }));
 
 // 内联内容：图片/视频/PDF/文本预览读取
 router.get("/f/:token/raw", wrap(async (req, res) => {
-  const share = findShare(req.params.token);
+  const share = await findShare(req.params.token);
   if (!share) return res.status(404).type("text/plain").send("Not Found");
   const problem = shareProblem(share);
   if (problem) return res.status(problem.status).type("text/plain").send(problem.title);

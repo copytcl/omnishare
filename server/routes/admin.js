@@ -13,14 +13,19 @@ router.use(requireAdmin);
 
 const USERNAME_RE = /^[a-zA-Z0-9_\u4e00-\u9fa5.-]{2,24}$/;
 
-function adminUserList() {
-  const rows = db.prepare(`
+async function adminUserList() {
+  const rows = await db.prepare(`
     SELECT u.*,
       (SELECT COALESCE(SUM(size), 0) FROM files f WHERE f.owner_id = u.id AND f.deleted_at IS NULL) AS used_bytes,
       (SELECT COUNT(*) FROM files f WHERE f.owner_id = u.id AND f.deleted_at IS NULL) AS file_count
     FROM users u ORDER BY u.created_at ASC
   `).all();
-  return rows.map((r) => ({ ...serializeUser(r, { withUsage: false }), usedBytes: Number(r.used_bytes), quotaBytes: quotaOf(r), fileCount: Number(r.file_count) }));
+  return Promise.all(rows.map(async (r) => ({
+    ...(await serializeUser(r, { withUsage: false })),
+    usedBytes: Number(r.used_bytes),
+    quotaBytes: await quotaOf(r),
+    fileCount: Number(r.file_count),
+  })));
 }
 
 function validateQuota(value, field = "quotaBytes") {
@@ -30,27 +35,27 @@ function validateQuota(value, field = "quotaBytes") {
   return n;
 }
 
-router.get("/users", wrap((req, res) => {
-  res.json({ users: adminUserList() });
+router.get("/users", wrap(async (req, res) => {
+  res.json({ users: await adminUserList() });
 }));
 
-router.post("/users", wrap((req, res) => {
+router.post("/users", wrap(async (req, res) => {
   const { username, password, displayName, role, quotaBytes } = req.body || {};
   if (typeof username !== "string" || !USERNAME_RE.test(username)) throw new HttpError(400, "用户名需为 2–24 位，仅支持中文、字母、数字、下划线、点和短横线");
   if (typeof password !== "string" || password.length < 6) throw new HttpError(400, "密码至少 6 位");
-  if (db.prepare("SELECT 1 FROM users WHERE username = ?").get(username)) throw new HttpError(409, "用户名已被占用");
+  if (await db.prepare("SELECT 1 FROM users WHERE LOWER(username) = LOWER(?)").get(username)) throw new HttpError(409, "用户名已被占用");
   const r = role === "admin" ? "admin" : "user";
   const quota = quotaBytes === undefined ? null : validateQuota(quotaBytes);
 
   const id = newId(12);
-  db.prepare("INSERT INTO users (id, username, display_name, password_hash, role, quota_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+  await db.prepare("INSERT INTO users (id, username, display_name, password_hash, role, quota_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .run(id, username, String(displayName || username).trim().slice(0, 40), hashPassword(password), r, quota, nowIso());
   audit(req.user.id, "admin.user.create", `创建用户 ${username}（${r}）`, clientIp(req));
-  res.status(201).json({ user: adminUserList().find((u) => u.id === id) });
+  res.status(201).json({ user: (await adminUserList()).find((u) => u.id === id) });
 }));
 
-router.patch("/users/:id", wrap((req, res) => {
-  const target = db.prepare("SELECT * FROM users WHERE id = ?").get(req.params.id);
+router.patch("/users/:id", wrap(async (req, res) => {
+  const target = await db.prepare("SELECT * FROM users WHERE id = ?").get(req.params.id);
   if (!target) throw new HttpError(404, "用户不存在");
   const body = req.body || {};
   const isSelf = target.id === req.user.id;
@@ -63,7 +68,7 @@ router.patch("/users/:id", wrap((req, res) => {
   // 至少保留一个可用的管理员
   const losingAdmin = target.role === "admin" && !target.disabled && ((body.role !== undefined && body.role !== "admin") || body.disabled);
   if (losingAdmin) {
-    const otherAdmins = db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND disabled = 0 AND id != ?").get(target.id).c;
+    const otherAdmins = (await db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND disabled = 0 AND id != ?").get(target.id)).c;
     if (otherAdmins === 0) throw new HttpError(400, "站点至少需要保留一个可用的管理员");
   }
 
@@ -81,34 +86,34 @@ router.patch("/users/:id", wrap((req, res) => {
     sets.push("password_hash = ?"); params.push(hashPassword(body.password));
   }
   if (sets.length === 0) throw new HttpError(400, "没有可更新的字段");
-  db.prepare(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`).run(...params, target.id);
+  await db.prepare(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`).run(...params, target.id);
 
   // 改了密码 / 停用了账号：让该用户的现有会话全部失效
   if (body.password || body.disabled) {
-    db.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").run(target.id, req.sessionId || "");
+    await db.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").run(target.id, req.sessionId || "");
   }
   audit(req.user.id, "admin.user.update", `修改用户 ${target.username}：${Object.keys(body).filter((k) => body[k] !== undefined).join("、")}`, clientIp(req));
-  res.json({ user: adminUserList().find((u) => u.id === target.id) });
+  res.json({ user: (await adminUserList()).find((u) => u.id === target.id) });
 }));
 
 router.delete("/users/:id", wrap(async (req, res) => {
-  const target = db.prepare("SELECT * FROM users WHERE id = ?").get(req.params.id);
+  const target = await db.prepare("SELECT * FROM users WHERE id = ?").get(req.params.id);
   if (!target) throw new HttpError(404, "用户不存在");
   if (target.id === req.user.id) throw new HttpError(400, "不能删除自己的账号");
 
-  const files = db.prepare("SELECT storage_key FROM files WHERE owner_id = ?").all(target.id);
+  const files = await db.prepare("SELECT storage_key FROM files WHERE owner_id = ?").all(target.id);
   await Promise.all(files.map((f) => removeStorage(f.storage_key)));
-  const uploads = db.prepare("SELECT id FROM uploads WHERE owner_id = ?").all(target.id);
+  const uploads = await db.prepare("SELECT id FROM uploads WHERE owner_id = ?").all(target.id);
   for (const u of uploads) { try { fs.rmSync(uploadTmpDir(u.id), { recursive: true, force: true }); } catch {} }
-  db.prepare("DELETE FROM users WHERE id = ?").run(target.id); // 外键级联清理文件、分享、令牌、会话
+  await db.prepare("DELETE FROM users WHERE id = ?").run(target.id); // 外键级联清理文件、分享、令牌、会话
 
   audit(req.user.id, "admin.user.delete", `删除用户 ${target.username}（含 ${files.length} 个文件）`, clientIp(req));
   res.json({ ok: true });
 }));
 
 // ---------- 站点设置 ----------
-router.get("/settings", wrap((req, res) => {
-  const s = getAllSettings();
+router.get("/settings", wrap(async (req, res) => {
+  const s = await getAllSettings();
   res.json({
     settings: {
       siteName: s.site_name,
@@ -122,9 +127,9 @@ router.get("/settings", wrap((req, res) => {
   });
 }));
 
-router.put("/settings", wrap((req, res) => {
+router.put("/settings", wrap(async (req, res) => {
   const b = req.body || {};
-  const s = getAllSettings();
+  const s = await getAllSettings();
   const next = { ...s };
 
   if (b.siteName !== undefined) {
@@ -160,26 +165,26 @@ router.put("/settings", wrap((req, res) => {
   }
 
   for (const k of ["site_name", "allow_registration", "invite_code", "max_upload_bytes", "default_quota_bytes", "trash_retention_days", "chunk_size"]) {
-    if (next[k] !== s[k]) setSetting(k, next[k]);
+    if (next[k] !== s[k]) await setSetting(k, next[k]);
   }
   audit(req.user.id, "admin.settings", "更新站点设置", clientIp(req));
   res.json({ ok: true });
 }));
 
 // ---------- 数据概览 ----------
-router.get("/overview", wrap((req, res) => {
-  const users = adminUserList();
-  const fileCount = db.prepare("SELECT COUNT(*) AS c FROM files WHERE deleted_at IS NULL").get().c;
-  const totalSize = db.prepare("SELECT COALESCE(SUM(size), 0) AS s FROM files WHERE deleted_at IS NULL").get().s;
-  const downloads = db.prepare("SELECT COUNT(*) AS c FROM download_logs WHERE kind = 'download'").get().c;
-  const allShares = db.prepare("SELECT * FROM shares").all();
+router.get("/overview", wrap(async (req, res) => {
+  const users = await adminUserList();
+  const fileCount = (await db.prepare("SELECT COUNT(*) AS c FROM files WHERE deleted_at IS NULL").get()).c;
+  const totalSize = (await db.prepare("SELECT COALESCE(SUM(size), 0) AS s FROM files WHERE deleted_at IS NULL").get()).s;
+  const downloads = (await db.prepare("SELECT COUNT(*) AS c FROM download_logs WHERE kind = 'download'").get()).c;
+  const allShares = await db.prepare("SELECT * FROM shares").all();
   const activeShares = allShares.filter((s) => shareStatus(s) === "active").length;
-  const topFiles = db.prepare(`
+  const topFiles = await db.prepare(`
     SELECT f.id, f.name, f.size, f.download_count, u.username
     FROM files f JOIN users u ON u.id = f.owner_id
     WHERE f.deleted_at IS NULL ORDER BY f.download_count DESC, f.created_at DESC LIMIT 8
   `).all();
-  const recentAudit = db.prepare(`
+  const recentAudit = await db.prepare(`
     SELECT a.*, u.username FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT 12
   `).all();
   const disk = (() => {
@@ -197,17 +202,17 @@ router.get("/overview", wrap((req, res) => {
   });
 }));
 
-router.get("/audit", wrap((req, res) => {
+router.get("/audit", wrap(async (req, res) => {
   const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
   const pageSize = Math.min(100, Math.max(1, Math.floor(Number(req.query.pageSize) || 30)));
-  const total = db.prepare("SELECT COUNT(*) AS c FROM audit_logs").get().c;
-  const rows = db.prepare(`
+  const total = (await db.prepare("SELECT COUNT(*) AS c FROM audit_logs").get()).c;
+  const rows = await db.prepare(`
     SELECT a.*, u.username FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id
     ORDER BY a.id DESC LIMIT ? OFFSET ?
   `).all(pageSize, (page - 1) * pageSize);
   res.json({
     items: rows.map((a) => ({ id: a.id, username: a.username || "系统", action: a.action, detail: a.detail, ip: a.ip, createdAt: a.created_at })),
-    total, page, pageSize, pages: Math.max(1, Math.ceil(total / pageSize)),
+    total, page, pageSize, pages: Math.max(1, Math.ceil(Number(total) / pageSize)),
   });
 }));
 

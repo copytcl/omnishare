@@ -11,12 +11,12 @@ const router = Router();
 
 const USERNAME_RE = /^[a-zA-Z0-9_\u4e00-\u9fa5.-]{2,24}$/;
 
-export function siteInfo() {
+export async function siteInfo() {
   return {
-    name: getSetting("site_name", "OmniShare"),
-    allowRegistration: getSetting("allow_registration", "0") === "1",
-    inviteRequired: (getSetting("invite_code", "") || "").trim() !== "",
-    trashRetentionDays: Math.max(1, Number(getSetting("trash_retention_days", "30")) || 30),
+    name: await getSetting("site_name", "OmniShare"),
+    allowRegistration: (await getSetting("allow_registration", "0")) === "1",
+    inviteRequired: ((await getSetting("invite_code", "")) || "").trim() !== "",
+    trashRetentionDays: Math.max(1, Number(await getSetting("trash_retention_days", "30")) || 30),
   };
 }
 
@@ -33,17 +33,17 @@ function validatePassword(password) {
   return null;
 }
 
-router.get("/me", (req, res) => {
-  if (userCount() === 0) {
-    return res.json({ setupRequired: true, user: null, site: siteInfo() });
+router.get("/me", wrap(async (req, res) => {
+  if ((await userCount()) === 0) {
+    return res.json({ setupRequired: true, user: null, site: await siteInfo() });
   }
-  if (!req.user) return res.json({ user: null, site: siteInfo() });
-  res.json({ user: serializeUser(req.user), site: siteInfo() });
-});
+  if (!req.user) return res.json({ user: null, site: await siteInfo() });
+  res.json({ user: await serializeUser(req.user), site: await siteInfo() });
+}));
 
 // 首次启动：创建管理员账号
-router.post("/setup", wrap((req, res) => {
-  if (userCount() > 0) return res.status(403).json({ error: "站点已完成初始化" });
+router.post("/setup", wrap(async (req, res) => {
+  if ((await userCount()) > 0) return res.status(403).json({ error: "站点已完成初始化" });
   const { username, password, displayName, siteName } = req.body || {};
   const uErr = validateUsername(username);
   if (uErr) return res.status(400).json({ error: uErr });
@@ -51,17 +51,17 @@ router.post("/setup", wrap((req, res) => {
   if (pErr) return res.status(400).json({ error: pErr });
 
   const id = newId(12);
-  db.prepare("INSERT INTO users (id, username, display_name, password_hash, role, created_at, last_login_at) VALUES (?, ?, ?, ?, 'admin', ?, ?)")
+  await db.prepare("INSERT INTO users (id, username, display_name, password_hash, role, created_at, last_login_at) VALUES (?, ?, ?, ?, 'admin', ?, ?)")
     .run(id, username, String(displayName || username).slice(0, 40), hashPassword(password), nowIso(), nowIso());
-  if (typeof siteName === "string" && siteName.trim()) setSetting("site_name", siteName.trim().slice(0, 40));
+  if (typeof siteName === "string" && siteName.trim()) await setSetting("site_name", siteName.trim().slice(0, 40));
 
-  const user = db.prepare("SELECT * FROM users WHERE id = ?").get(id);
-  createSession(req, res, id);
+  const user = await db.prepare("SELECT * FROM users WHERE id = ?").get(id);
+  await createSession(req, res, id);
   audit(id, "site.setup", `初始化站点，管理员 ${username}`, clientIp(req));
-  res.json({ user: serializeUser(user), site: siteInfo() });
+  res.json({ user: await serializeUser(user), site: await siteInfo() });
 }));
 
-router.post("/login", wrap((req, res) => {
+router.post("/login", wrap(async (req, res) => {
   const { username, password } = req.body || {};
   if (typeof username !== "string" || typeof password !== "string") {
     return res.status(400).json({ error: "请输入用户名和密码" });
@@ -69,32 +69,32 @@ router.post("/login", wrap((req, res) => {
   const key = `${clientIp(req)}|${username.toLowerCase()}`;
   if (!loginLimiter.hit(key)) return res.status(429).json({ error: "尝试次数过多，请 10 分钟后再试" });
 
-  const user = db.prepare("SELECT * FROM users WHERE username = ?").get(username.trim());
+  const user = await db.prepare("SELECT * FROM users WHERE LOWER(username) = LOWER(?)").get(username.trim());
   if (!user || !verifyPassword(password, user.password_hash)) {
     return res.status(401).json({ error: "用户名或密码错误" });
   }
   if (user.disabled) return res.status(403).json({ error: "账号已被停用，请联系管理员" });
 
   loginLimiter.reset(key);
-  createSession(req, res, user.id);
-  db.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").run(nowIso(), user.id);
+  await createSession(req, res, user.id);
+  await db.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").run(nowIso(), user.id);
   audit(user.id, "auth.login", `登录成功`, clientIp(req));
-  res.json({ user: serializeUser(user), site: siteInfo() });
+  res.json({ user: await serializeUser(user), site: await siteInfo() });
 }));
 
-router.post("/logout", (req, res) => {
-  destroySession(req, res);
+router.post("/logout", wrap(async (req, res) => {
+  await destroySession(req, res);
   res.json({ ok: true });
-});
+}));
 
-router.post("/register", wrap((req, res) => {
-  if (getSetting("allow_registration", "0") !== "1") {
+router.post("/register", wrap(async (req, res) => {
+  if ((await getSetting("allow_registration", "0")) !== "1") {
     return res.status(403).json({ error: "站点当前未开放注册" });
   }
   if (!registerLimiter.hit(clientIp(req))) return res.status(429).json({ error: "操作过于频繁，请稍后再试" });
 
   const { username, password, displayName, inviteCode } = req.body || {};
-  const expectedInvite = (getSetting("invite_code", "") || "").trim();
+  const expectedInvite = ((await getSetting("invite_code", "")) || "").trim();
   if (expectedInvite && String(inviteCode || "").trim() !== expectedInvite) {
     return res.status(403).json({ error: "邀请码不正确" });
   }
@@ -103,19 +103,19 @@ router.post("/register", wrap((req, res) => {
   const pErr = validatePassword(password);
   if (pErr) return res.status(400).json({ error: pErr });
 
-  const exists = db.prepare("SELECT id FROM users WHERE username = ?").get(username);
+  const exists = await db.prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?)").get(username);
   if (exists) return res.status(409).json({ error: "用户名已被占用" });
 
   const id = newId(12);
-  db.prepare("INSERT INTO users (id, username, display_name, password_hash, role, created_at, last_login_at) VALUES (?, ?, ?, ?, 'user', ?, ?)")
+  await db.prepare("INSERT INTO users (id, username, display_name, password_hash, role, created_at, last_login_at) VALUES (?, ?, ?, ?, 'user', ?, ?)")
     .run(id, username, String(displayName || username).slice(0, 40), hashPassword(password), nowIso(), nowIso());
-  const user = db.prepare("SELECT * FROM users WHERE id = ?").get(id);
-  createSession(req, res, id);
+  const user = await db.prepare("SELECT * FROM users WHERE id = ?").get(id);
+  await createSession(req, res, id);
   audit(id, "auth.register", `新用户注册：${username}`, clientIp(req));
-  res.json({ user: serializeUser(user), site: siteInfo() });
+  res.json({ user: await serializeUser(user), site: await siteInfo() });
 }));
 
-router.post("/password", requireAuth, wrap((req, res) => {
+router.post("/password", requireAuth, wrap(async (req, res) => {
   const { current, next } = req.body || {};
   if (!verifyPassword(String(current || ""), req.user.password_hash)) {
     return res.status(400).json({ error: "当前密码不正确" });
@@ -123,19 +123,19 @@ router.post("/password", requireAuth, wrap((req, res) => {
   const pErr = validatePassword(next);
   if (pErr) return res.status(400).json({ error: pErr });
 
-  db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(next), req.user.id);
+  await db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(next), req.user.id);
   // 其它设备上的登录全部失效，只保留当前会话
-  db.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").run(req.user.id, req.sessionId);
+  await db.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").run(req.user.id, req.sessionId);
   audit(req.user.id, "auth.password", "修改了登录密码", clientIp(req));
   res.json({ ok: true });
 }));
 
-router.patch("/profile", requireAuth, wrap((req, res) => {
+router.patch("/profile", requireAuth, wrap(async (req, res) => {
   const { displayName } = req.body || {};
   if (typeof displayName !== "string" || !displayName.trim()) return res.status(400).json({ error: "显示名称不能为空" });
-  db.prepare("UPDATE users SET display_name = ? WHERE id = ?").run(displayName.trim().slice(0, 40), req.user.id);
-  const user = db.prepare("SELECT * FROM users WHERE id = ?").get(req.user.id);
-  res.json({ user: serializeUser(user) });
+  await db.prepare("UPDATE users SET display_name = ? WHERE id = ?").run(displayName.trim().slice(0, 40), req.user.id);
+  const user = await db.prepare("SELECT * FROM users WHERE id = ?").get(req.user.id);
+  res.json({ user: await serializeUser(user) });
 }));
 
 export default router;

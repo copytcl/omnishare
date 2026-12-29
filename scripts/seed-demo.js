@@ -47,13 +47,13 @@ function makePng(w, h, pixel) {
 }
 
 // ---------- 1. 管理员 ----------
-let admin = db.prepare("SELECT * FROM users WHERE role = 'admin' ORDER BY created_at ASC LIMIT 1").get();
+let admin = await db.prepare("SELECT * FROM users WHERE role = 'admin' ORDER BY created_at ASC LIMIT 1").get();
 if (!admin) {
   const id = newId(12);
-  db.prepare("INSERT INTO users (id, username, display_name, password_hash, role, created_at, last_login_at) VALUES (?, ?, ?, ?, 'admin', ?, ?)")
+  await db.prepare("INSERT INTO users (id, username, display_name, password_hash, role, created_at, last_login_at) VALUES (?, ?, ?, ?, 'admin', ?, ?)")
     .run(id, "admin", "站长", hashPassword(adminPassword), nowIso(), nowIso());
-  admin = db.prepare("SELECT * FROM users WHERE id = ?").get(id);
-  if (userCount() === 1 && !db.prepare("SELECT 1 FROM settings WHERE key = 'site_name'").get()) setSetting("site_name", "OmniShare");
+  admin = await db.prepare("SELECT * FROM users WHERE id = ?").get(id);
+  if ((await userCount()) === 1 && !(await db.prepare("SELECT 1 FROM settings WHERE key = 'site_name'").get())) await setSetting("site_name", "OmniShare");
   audit(id, "site.setup", "种子脚本初始化站点，管理员 admin", "127.0.0.1");
   console.log(`[seed] 已创建管理员 admin（密码 ${adminPassword}）`);
 } else {
@@ -61,18 +61,18 @@ if (!admin) {
 }
 
 // ---------- 2. 演示用户 ----------
-let demo = db.prepare("SELECT * FROM users WHERE username = 'demo'").get();
+let demo = await db.prepare("SELECT * FROM users WHERE username = 'demo'").get();
 if (!demo) {
   const id = newId(12);
-  db.prepare("INSERT INTO users (id, username, display_name, password_hash, role, created_at, last_login_at) VALUES (?, 'demo', '演示用户', ?, 'user', ?, ?)")
+  await db.prepare("INSERT INTO users (id, username, display_name, password_hash, role, created_at, last_login_at) VALUES (?, 'demo', '演示用户', ?, 'user', ?, ?)")
     .run(id, hashPassword(demoPassword), nowIso(), nowIso());
-  demo = db.prepare("SELECT * FROM users WHERE id = ?").get(id);
+  demo = await db.prepare("SELECT * FROM users WHERE id = ?").get(id);
   console.log(`[seed] 已创建演示用户 demo（密码 ${demoPassword}）`);
 } else {
   console.log("[seed] 已存在演示用户 demo，跳过创建");
 }
 
-const existing = db.prepare("SELECT COUNT(*) AS c FROM files WHERE owner_id = ?").get(demo.id).c;
+const existing = (await db.prepare("SELECT COUNT(*) AS c FROM files WHERE owner_id = ?").get(demo.id)).c;
 if (existing > 0) {
   console.log(`[seed] 演示用户已有 ${existing} 个文件，跳过文件生成（如需重建请先删除 data 目录）`);
   process.exit(0);
@@ -86,13 +86,13 @@ async function addFile(name, content, { starred = 0, daysAgo = 0, downloads = 0 
   const ts = new Date(Date.now() - daysAgo * 86400_000).toISOString();
   const mime = mimeFor(name, "");
   await saveBufferToStorage(buf, key, mime);
-  db.prepare("INSERT INTO files (id, owner_id, name, mime, size, storage_key, sha256, kind, starred, download_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+  await db.prepare("INSERT INTO files (id, owner_id, name, mime, size, storage_key, sha256, kind, starred, download_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(id, demo.id, name, mime, buf.length, key, crypto.createHash("sha256").update(buf).digest("hex"), kindOf(name, mime), starred, downloads, ts, ts);
   if (downloads > 0) {
     const ins = db.prepare("INSERT INTO download_logs (file_id, share_id, kind, ip, user_agent, created_at) VALUES (?, NULL, 'download', ?, ?, ?)");
-    for (let i = 0; i < downloads; i++) ins.run(id, "127.0.0.1", "seed-demo", new Date(Date.now() - i * 0.9 * 86400_000).toISOString());
+    for (let i = 0; i < downloads; i++) await ins.run(id, "127.0.0.1", "seed-demo", new Date(Date.now() - i * 0.9 * 86400_000).toISOString());
   }
-  return db.prepare("SELECT * FROM files WHERE id = ?").get(id);
+  return await db.prepare("SELECT * FROM files WHERE id = ?").get(id);
 }
 
 const welcomeMd = `# 欢迎使用 OmniShare 👋
@@ -184,19 +184,19 @@ const fJs = await addFile("api-example.js", snippetJs, { daysAgo: 1 });
 const fTxt = await addFile("使用小贴士.txt", notesTxt, { daysAgo: 0 });
 
 // ---------- 4. 示例分享链接 ----------
-function addShare(file, { password = null, expiresInDays = null, maxDownloads = null, disabled = 0, note = "", downloadCount = 0, viewCount = 0 } = {}) {
+async function addShare(file, { password = null, expiresInDays = null, maxDownloads = null, disabled = 0, note = "", downloadCount = 0, viewCount = 0 } = {}) {
   let id = newId(10);
-  while (db.prepare("SELECT 1 FROM shares WHERE id = ?").get(id)) id = newId(10);
+  while (await db.prepare("SELECT 1 FROM shares WHERE id = ?").get(id)) id = newId(10);
   const expires = expiresInDays ? new Date(Date.now() + expiresInDays * 86400_000).toISOString() : null;
-  db.prepare("INSERT INTO shares (id, file_id, created_by, password_hash, password_enc, expires_at, max_downloads, download_count, view_count, disabled, note, created_at, last_access_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+  await db.prepare("INSERT INTO shares (id, file_id, created_by, password_hash, password_enc, expires_at, max_downloads, download_count, view_count, disabled, note, created_at, last_access_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(id, file.id, demo.id, password ? hashPassword(password) : null, password ? encryptSecret(password) : null, expires, maxDownloads, downloadCount, viewCount, disabled, note, nowIso(), viewCount ? nowIso() : null);
   return id;
 }
 
-const s1 = addShare(fWelcome, { note: "公开示例 · 永久有效", downloadCount: 8, viewCount: 21 });
-const s2 = addShare(fBanner, { password: "demo123", expiresInDays: 7, maxDownloads: 50, note: "带密码 · 7 天有效", downloadCount: 3, viewCount: 9 });
-const s3 = addShare(fJson, { maxDownloads: 5, note: "限 5 次下载", downloadCount: 2, viewCount: 5 });
-const s4 = addShare(fTxt, { disabled: 1, note: "已停用的链接", viewCount: 1 });
+const s1 = await addShare(fWelcome, { note: "公开示例 · 永久有效", downloadCount: 8, viewCount: 21 });
+const s2 = await addShare(fBanner, { password: "demo123", expiresInDays: 7, maxDownloads: 50, note: "带密码 · 7 天有效", downloadCount: 3, viewCount: 9 });
+const s3 = await addShare(fJson, { maxDownloads: 5, note: "限 5 次下载", downloadCount: 2, viewCount: 5 });
+const s4 = await addShare(fTxt, { disabled: 1, note: "已停用的链接", viewCount: 1 });
 
 audit(demo.id, "file.upload", "种子脚本生成演示文件 5 个", "127.0.0.1");
 audit(demo.id, "share.create", `创建分享链接：${fWelcome.name} → /f/${s1}`, "127.0.0.1");

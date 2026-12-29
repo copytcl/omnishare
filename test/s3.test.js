@@ -93,6 +93,10 @@ process.env.S3_REGION = "us-east-1";
 process.env.S3_FORCE_PATH_STYLE = "1";
 process.env.S3_PREFIX = "omnishare";
 
+// 可选：TEST_DATABASE_URL=postgres://... 时改跑 PostgreSQL（见 test/pg-helper.js）
+const { useTestDatabase } = await import("./pg-helper.js");
+await useTestDatabase();
+
 const { default: app } = await import("../server/index.js");
 const { storageBackend } = await import("../server/storage.js");
 

@@ -25,30 +25,30 @@ export function clearCookie(req, res, name, path = "/") {
   res.append("Set-Cookie", cookieString(req, name, "", { maxAge: 0, path }));
 }
 
-export function createSession(req, res, userId) {
+export async function createSession(req, res, userId) {
   const token = newToken(32);
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400_000).toISOString();
-  db.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?)")
+  await db.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?)")
     .run(sha256Hex(token), userId, nowIso(), expiresAt, clientIp(req), String(req.headers["user-agent"] || "").slice(0, 300));
   setCookie(req, res, SESSION_COOKIE, token, { maxAge: SESSION_DAYS * 86400 });
   return token;
 }
 
-export function destroySession(req, res) {
+export async function destroySession(req, res) {
   const cookies = parseCookies(req.headers.cookie);
   const token = cookies[SESSION_COOKIE];
-  if (token) db.prepare("DELETE FROM sessions WHERE id = ?").run(sha256Hex(token));
+  if (token) await db.prepare("DELETE FROM sessions WHERE id = ?").run(sha256Hex(token));
   clearCookie(req, res, SESSION_COOKIE);
 }
 
 /** 从 Cookie 解析当前用户（每个请求调用一次） */
-export function attachAuth(req, res, next) {
+export async function attachAuth(req, res, next) {
   req.user = null;
   const cookies = parseCookies(req.headers.cookie);
   const token = cookies[SESSION_COOKIE];
   if (token) {
     const sid = sha256Hex(token);
-    const row = db.prepare(`
+    const row = await db.prepare(`
       SELECT u.*, s.expires_at AS session_expires_at
       FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.id = ?
@@ -57,7 +57,7 @@ export function attachAuth(req, res, next) {
       req.user = row;
       req.sessionId = sid;
     } else if (row) {
-      db.prepare("DELETE FROM sessions WHERE id = ?").run(sid);
+      await db.prepare("DELETE FROM sessions WHERE id = ?").run(sid);
     }
   }
   next();
@@ -95,32 +95,32 @@ export function markShareUnlocked(req, res, share) {
 }
 
 // ---------- API 令牌 ----------
-export function createApiToken(userId, name) {
+export async function createApiToken(userId, name) {
   const raw = "os_" + newToken(28);
   const id = newId(10);
-  db.prepare("INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+  await db.prepare("INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)")
     .run(id, userId, String(name || "default").slice(0, 40), raw.slice(0, 10) + "…", sha256Hex(raw), nowIso());
   return { id, token: raw };
 }
 
-export function bearerUser(req) {
+export async function bearerUser(req) {
   const h = req.headers.authorization;
   if (!h || !h.startsWith("Bearer ")) return null;
   const raw = h.slice(7).trim();
   if (!raw) return null;
-  const row = db.prepare(`
+  const row = await db.prepare(`
     SELECT t.id AS token_id, u.* FROM api_tokens t JOIN users u ON u.id = t.user_id
     WHERE t.token_hash = ?
   `).get(sha256Hex(raw));
   if (!row || row.disabled) return null;
-  db.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?").run(nowIso(), row.token_id);
+  await db.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?").run(nowIso(), row.token_id);
   return row;
 }
 
 /** 同时接受会话登录与 Bearer 令牌（用于 /api/v1） */
-export function requireAuthOrToken(req, res, next) {
+export async function requireAuthOrToken(req, res, next) {
   if (!req.user) {
-    const u = bearerUser(req);
+    const u = await bearerUser(req);
     if (u) req.user = u;
   }
   if (!req.user) return res.status(401).json({ error: "未认证：请登录或携带 Authorization: Bearer <令牌>" });

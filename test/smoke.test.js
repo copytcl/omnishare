@@ -15,6 +15,10 @@ process.env.CHUNK_SIZE_MB = "0.25"; // 256KB 分块，方便测试多块上传
 process.env.MAX_UPLOAD_MB = "16";
 process.env.DEFAULT_QUOTA_MB = "64";
 
+// 可选：TEST_DATABASE_URL=postgres://... 时改跑 PostgreSQL（见 test/pg-helper.js）
+const { useTestDatabase } = await import("./pg-helper.js");
+await useTestDatabase();
+
 const { default: app } = await import("../server/index.js");
 
 let server;
