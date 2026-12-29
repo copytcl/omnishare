@@ -1197,7 +1197,7 @@
       '<form id="token-form" class="token-create"><input class="input" id="token-name" maxlength="40" placeholder="令牌名称，例如：我的 MacBook" required><button class="btn btn-primary" type="submit">' + icon("plus") + ' 生成令牌</button></form>' +
       '<div id="token-list"><div class="empty-mini">加载中…</div></div></div></div>' +
 
-      '<div class="panel"><div class="panel-head"><div class="p-ico-box">' + icon("info") + '</div><div><h3 class="panel-title">关于 OmniShare</h3><p class="panel-desc">自托管的全能文件分享站</p></div></div><div class="panel-body" style="color:var(--muted);line-height:1.8">版本 v1.0.0 · 数据存储在你自己的服务器上 · 单文件断点续传 · 15+ 格式在线预览 · 分享链接独立管理<br>聚合了 Prisma 文件分享站的全部核心功能，并扩展了多用户、回收站、分享管理、统计后台与开放 API。</div></div>' +
+      '<div class="panel"><div class="panel-head"><div class="p-ico-box">' + icon("info") + '</div><div><h3 class="panel-title">关于 OmniShare</h3><p class="panel-desc">自托管的全能文件分享站</p></div></div><div class="panel-body" style="color:var(--muted);line-height:1.8">版本 v1.0.0 · 数据存储在你自己的服务器上 · 单文件断点续传 · 15+ 格式在线预览 · 分享链接独立管理<br>支持多用户与配额、分块断点续传、分享链接管理、回收站、统计后台与开放 API。</div></div>' +
       "</div>";
 
     const pf = $("#profile-form");

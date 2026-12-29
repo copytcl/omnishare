@@ -97,7 +97,7 @@ async function addFile(name, content, { starred = 0, daysAgo = 0, downloads = 0 
 
 const welcomeMd = `# 欢迎使用 OmniShare 👋
 
-这是一个**自托管**的多用户文件分享站，复刻了 Prisma 文件分享站的全部核心能力，并做了更全面的扩展。
+这是一个**自托管**的多用户文件分享站：分块续传、在线预览、可管理的分享链接、回收站、配额与开放 API 一应俱全。
 
 ## 你可以做什么
 

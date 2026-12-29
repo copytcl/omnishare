@@ -1,7 +1,6 @@
 # OmniShare · 全能文件分享站
 
-> 上传文件 → 生成分享链接 → 在线预览 → 下载。
-> 这是对 [KJGX66F/prisma-fileshare](https://github.com/KJGX66F/prisma-fileshare) 的**更全面复刻版**：保留它全部核心体验（拖拽上传、`/f/:id` 分享落地页、`?dl=1` 直链、分享密码、浏览器端 15+ 格式在线预览），并扩展了**多用户与配额、分块断点续传、可管理的多条分享链接（密码 / 到期 / 下载上限 / 停用）、回收站、收藏、API 令牌与开放 v1 API、管理后台、审计日志与统计**，一条命令即可自托管。
+> 上传文件 → 生成分享链接 → 在线预览 → 下载。OmniShare 是一个开箱即用的**自托管文件分享站**：多用户与配额、分块断点续传、可管理的多条分享链接（密码 / 到期 / 下载上限 / 停用）、浏览器端 15+ 格式在线预览、回收站、收藏、API 令牌与开放 v1 API、管理后台、审计日志与统计，一条命令即可自托管；文件本体可存本地磁盘或 S3 兼容对象存储，元数据库可选 SQLite 或 PostgreSQL。
 
 - 技术栈：**Node.js 22+（内置 `node:sqlite`，零原生依赖；Bun 运行时自动回退 `bun:sqlite`）+ Express 5 + 本地磁盘 / S3 兼容对象存储（Prisma Object Store 等）+ 元数据库可选 SQLite 或 PostgreSQL（Prisma Postgres）+ 无构建步骤的原生 JS 单页应用**
 - 所有第三方预览库都从本机 `node_modules` 白名单分发（`/vendor/*`），**不依赖任何外部 CDN**
@@ -12,7 +11,6 @@
 ## 目录
 
 - [功能特性](#功能特性)
-- [与 prisma-fileshare 的对比](#与-prisma-fileshare-的对比)
 - [界面截图](#界面截图)
 - [快速开始](#快速开始)
 - [Docker 部署](#docker-部署)
@@ -96,31 +94,6 @@
 
 - 深色 / 浅色 / 跟随系统三套主题，响应式布局（手机端抽屉侧栏 + 双列卡片）
 - 中文本地化界面、Toast 提示、「更多」上下文菜单、确认弹窗、拖拽遮罩、空状态引导
-
----
-
-## 与 prisma-fileshare 的对比
-
-| 能力 | prisma-fileshare | OmniShare |
-| --- | --- | --- |
-| 拖拽上传 → 分享链接 → 预览 → 下载 | ✅ | ✅ |
-| 分享落地页 `/f/:id`、直链 `?dl=1` | ✅ | ✅ |
-| 单文件分享密码（可查看原文） | ✅ | ✅（每条链接独立） |
-| 浏览器端 15+ 格式预览（含 HEIC/TIFF/EPUB/Office/ZIP） | ✅ | ✅ |
-| 单文件上限 1 GB | ✅ | ✅ 默认 2 GB，可调 |
-| 存储后端 | S3 + Postgres + Prisma | 本地磁盘 **或 S3 兼容对象存储**（Prisma Object Store / MinIO / R2 / AWS S3）+ 内置 SQLite **或 PostgreSQL（Prisma Postgres 等）** |
-| 站点访问密码 | ✅ | 多用户账号体系 + 开放注册 / 邀请码 |
-| **一个文件多条分享链接**（各自密码 / 有效期 / 下载上限 / 停用 / 备注） | ❌ 单文件一条 | ✅ |
-| **分块上传 + 断点续传**（暂停 / 刷新后继续） | ❌ | ✅ |
-| **回收站**（软删除 / 恢复 / 自动清理） | ❌ | ✅ |
-| **收藏、重命名、筛选 / 搜索 / 排序 / 分页** | ❌ | ✅ |
-| **多用户、角色与存储配额** | ❌ | ✅ |
-| **管理后台（用户 / 站点设置 / 概览 / 审计日志）** | ❌ | ✅ |
-| **统计（存储分布、下载趋势、下载排行）** | ❌ | ✅ |
-| **API 令牌 + 开放 v1 API（curl 上传）** | ❌ | ✅ |
-| **批量 ZIP 打包下载** | ❌ | ✅ |
-| **分享二维码、直链一键复制** | ❌ | ✅ |
-| 部署 | Bun + 外部 S3/Postgres | `npm start` 或 `docker compose up`，一个目录即全部 |
 
 ---
 
@@ -212,7 +185,7 @@ location / {
 
 ## Prisma Compute 部署（免费档，可选）
 
-Prisma Compute 免费档就能跑（每月 100 万次请求、360 GB·小时内存、4 个活跃 vCPU·小时、10 GB 出站流量），步骤和原版一样点鼠标：
+Prisma Compute 免费档就能跑（每月 100 万次请求、360 GB·小时内存、4 个活跃 vCPU·小时、10 GB 出站流量），全程在网页上点鼠标即可：
 
 1. 把仓库推送到 GitHub（本仓库）；打开 <https://console.prisma.io> → **New Project** → 选择这个仓库（Prisma Builds，默认 `npm ci` + `npm start`，无需改构建命令）。
 2. 在 **Variables** 里按下面这张表填写（Prisma 要求变量值非空）。**不需要填 `HOST`**：Prisma Compute 会由平台给实例注入 `HOST=0.0.0.0`，程序不设置 `HOST` 时也默认监听 `0.0.0.0`；而且 Console 表单不允许把 `HOST` 填成 `0.0.0.0`（会红字提示 `Points to your own machine. Not saved.`），所以 `.env.example` 已把 `HOST` 注释掉，Variables 列表里不会再出现这一行：
