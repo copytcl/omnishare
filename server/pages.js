@@ -2,6 +2,7 @@
 import { escapeHtml as esc } from "./utils.js";
 import { formatBytes } from "./utils.js";
 import { previewKind } from "./media.js";
+import { VERSION } from "./config.js";
 
 const ICONS = {
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
@@ -42,8 +43,8 @@ function docShell({ title, desc = "", head = "", body, noindex = true }) {
 ${noindex ? '<meta name="robots" content="noindex, nofollow">' : ""}
 <meta name="color-scheme" content="dark light">
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-<link rel="stylesheet" href="/static/preview.css">
-<link rel="stylesheet" href="/static/share.css">
+<link rel="stylesheet" href="/static/preview.css?v=${VERSION}">
+<link rel="stylesheet" href="/static/share.css?v=${VERSION}">
 ${head}
 </head>
 <body class="share-body">
@@ -160,11 +161,11 @@ ${brandHeader(siteName)}
   </section>
   <footer class="share-footer">由 <strong>${esc(siteName)}</strong> 提供文件分享服务</footer>
 </main>
-<script src="/static/preview.js"></script>
+<script src="/static/preview.js?v=${VERSION}"></script>
 <script id="share-config" type="application/json">${JSON.stringify({
     kind: pk, name: file.name, mime: file.mime, size: Number(file.size), rawUrl, downloadUrl,
   }).replace(/</g, "\\u003c")}</script>
-<script src="/static/share.js"></script>`;
+<script src="/static/share.js?v=${VERSION}"></script>`;
 
   return docShell({ title: `${file.name} · ${siteName}`, desc: `${file.name}（${formatBytes(file.size)}）`, head, body, noindex: !!share.password_hash });
 }

@@ -64,11 +64,17 @@ app.get("/vendor/:name", (req, res, next) => {
 });
 
 // ---------- 静态资源 ----------
-app.use("/static", express.static(path.join(ROOT, "public", "assets"), { index: false, maxAge: "1h" }));
+// index.html 里的 /static/... 带 ?v=<版本号> 作为缓存破坏参数；静态文件本身每次协商缓存（no-cache + ETag），
+// 避免升级后手机浏览器继续用旧的 app.js / app.css。
+const INDEX_HTML = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8").replaceAll("__V__", VERSION);
+app.use("/static", express.static(path.join(ROOT, "public", "assets"), {
+  index: false,
+  setHeaders: (res) => { res.setHeader("Cache-Control", "no-cache"); },
+}));
 app.get("/favicon.ico", (req, res) => res.sendFile(path.join(ROOT, "public", "assets", "favicon.svg")));
 app.get("/", (req, res) => {
   res.setHeader("Cache-Control", "no-cache");
-  res.sendFile(path.join(ROOT, "public", "index.html"));
+  res.type("html").send(INDEX_HTML);
 });
 
 // ---------- API 路由 ----------
