@@ -247,8 +247,8 @@ Prisma Compute 免费档就能跑（每月 100 万次请求、360 GB·小时内�
 | `S3_BUCKET` | 不设置 | 桶名 |
 | `S3_ACCESS_KEY_ID` | 不设置 | 访问密钥 ID |
 | `S3_SECRET_ACCESS_KEY` | 不设置 | 访问密钥 |
-| `S3_REGION` | `us-east-1` | 签名区域 |
-| `S3_FORCE_PATH_STYLE` | `1` | `1` = 路径风格（`endpoint/bucket/key`），`0` = 虚拟主机风格 |
+| `S3_REGION` | `auto` | 签名区域；Prisma Object Store（Tigris）和 Cloudflare R2 用 `auto`，AWS S3 填所在区域（如 `us-east-1`） |
+| `S3_FORCE_PATH_STYLE` | `0` | `0` = 虚拟主机风格（`bucket.endpoint/key`，Prisma Object Store / AWS S3 用）；`1` = 路径风格（`endpoint/bucket/key`，MinIO 等用） |
 | `S3_PREFIX` | 空 | 对象键前缀（例如 `omnishare`） |
 
 **对象存储（可选）**：`S3_ENDPOINT`、`S3_BUCKET`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` 四项都设置后，文件本体（上传 / 预览 / Range / 下载 / ZIP 打包 / 删除）全部改走 S3 兼容对象存储，本地 `DATA_DIR/files` 不再保存文件；不设置则仍使用本地磁盘，行为不变。可接 Prisma Object Store（在 Prisma Console 建 Bucket → Mint access key 拿到 endpoint / bucketName / accessKeyId / secretAccessKey），也可接 MinIO、Cloudflare R2、AWS S3 等任意 S3 兼容服务。

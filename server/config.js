@@ -52,8 +52,10 @@ export const S3_ENDPOINT = (process.env.S3_ENDPOINT || "").trim();
 export const S3_BUCKET = (process.env.S3_BUCKET || "").trim();
 export const S3_ACCESS_KEY_ID = (process.env.S3_ACCESS_KEY_ID || "").trim();
 export const S3_SECRET_ACCESS_KEY = (process.env.S3_SECRET_ACCESS_KEY || "").trim();
-export const S3_REGION = (process.env.S3_REGION || "us-east-1").trim();
-export const S3_FORCE_PATH_STYLE = process.env.S3_FORCE_PATH_STYLE !== "0";
+// Prisma Object Store（t3.storage.dev / Tigris）要求 region=auto 且虚拟主机风格寻址（bucket 在域名里）；
+// AWS S3 / R2 也接受 auto。自建 MinIO 这类只支持路径风格的，设 S3_FORCE_PATH_STYLE=1
+export const S3_REGION = (process.env.S3_REGION || "auto").trim();
+export const S3_FORCE_PATH_STYLE = ["1", "true", "yes"].includes((process.env.S3_FORCE_PATH_STYLE || "").toLowerCase());
 export const S3_PREFIX = (process.env.S3_PREFIX || "").replace(/^\/+|\/+$/g, "");
 export const USE_S3 = !!(S3_ENDPOINT && S3_BUCKET && S3_ACCESS_KEY_ID && S3_SECRET_ACCESS_KEY);
 

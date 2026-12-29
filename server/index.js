@@ -106,6 +106,11 @@ app.use((err, req, res, _next) => {
   } else if (err?.type === "entity.parse.failed") {
     status = 400;
     message = "请求格式不正确";
+  } else if (err && (err.$metadata || err.Code || /^S3/i.test(err.name || ""))) {
+    // 对象存储（S3 兼容）返回的错误：把错误码透出到界面，方便排查 S3_* 变量或桶权限问题
+    status = 502;
+    message = `对象存储出错（${err.Code || err.name || "未知错误"}），请检查 S3_* 环境变量与桶权限`;
+    console.error("[error] S3:", err.Code || err.name, err.message);
   } else {
     console.error("[error]", err);
   }
