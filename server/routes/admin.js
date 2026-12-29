@@ -221,7 +221,7 @@ router.get("/diag", wrap(async (req, res) => {
   const cfg = await import("../config.js");
   const { USE_S3, S3_ENDPOINT, S3_BUCKET, S3_REGION, S3_FORCE_PATH_STYLE, S3_PREFIX, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY } = cfg;
   const { recentErrors } = await import("../diag.js");
-  const { storageBackend } = await import("../storage.js");
+  const { storageBackend, listBucketsForDiag } = await import("../storage.js");
   let probe = null;
   if (USE_S3) {
     try {
@@ -249,6 +249,7 @@ router.get("/diag", wrap(async (req, res) => {
       rawBucket: String(process.env.S3_BUCKET || "").slice(0, 200),
       probe,
     } : null,
+    listBuckets: await listBucketsForDiag(),
     recentErrors: recentErrors(),
   });
 }));

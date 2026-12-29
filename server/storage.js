@@ -119,6 +119,17 @@ export async function saveStreamToStorage(body, size, key, mime) {
   }
 }
 
+/** 诊断用：列出当前凭据可访问的桶（确认 S3_BUCKET 是否写错） */
+export async function listBucketsForDiag() {
+  if (!USE_S3) return null;
+  try {
+    const out = await s3.send(new Cmd.ListBucketsCommand({}));
+    return { ok: true, buckets: (out.Buckets || []).map((b) => b.Name).filter(Boolean) };
+  } catch (e) {
+    return { ok: false, error: `${e?.Code || e?.name || "ERR"}: ${String(e?.message || e).slice(0, 200)}` };
+  }
+}
+
 /** 直接把一段内存数据写入存储（演示数据脚本用） */
 export async function saveBufferToStorage(buf, key, mime) {
   if (!USE_S3) {
