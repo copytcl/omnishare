@@ -1,5 +1,31 @@
-// SQLite 数据层：使用 Node.js 内置的 node:sqlite，无需编译原生模块
-import { DatabaseSync } from "node:sqlite";
+// SQLite 数据层：Node.js 用内置 node:sqlite，无需编译原生模块；
+// 在 Bun 运行时（如 Prisma Compute）自动回退到 bun:sqlite，接口保持一致
+let DatabaseSync;
+try {
+  ({ DatabaseSync } = await import("node:sqlite"));
+} catch {
+  const { Database } = await import("bun:sqlite");
+  DatabaseSync = class {
+    #db;
+    constructor(file) {
+      this.#db = new Database(file);
+    }
+    exec(sql) {
+      return this.#db.exec(sql);
+    }
+    prepare(sql) {
+      const stmt = this.#db.prepare(sql);
+      return {
+        run: (...args) => stmt.run(...args),
+        get: (...args) => stmt.get(...args),
+        all: (...args) => stmt.all(...args),
+      };
+    }
+    close() {
+      return this.#db.close();
+    }
+  };
+}
 import { DB_PATH, CHUNK_SIZE, MAX_UPLOAD_BYTES, DEFAULT_QUOTA_BYTES, TRASH_RETENTION_DAYS } from "./config.js";
 import { nowIso } from "./utils.js";
 

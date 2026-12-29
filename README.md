@@ -3,7 +3,7 @@
 > 上传文件 → 生成分享链接 → 在线预览 → 下载。
 > 这是对 [KJGX66F/prisma-fileshare](https://github.com/KJGX66F/prisma-fileshare) 的**更全面复刻版**：保留它全部核心体验（拖拽上传、`/f/:id` 分享落地页、`?dl=1` 直链、分享密码、浏览器端 15+ 格式在线预览），并扩展了**多用户与配额、分块断点续传、可管理的多条分享链接（密码 / 到期 / 下载上限 / 停用）、回收站、收藏、API 令牌与开放 v1 API、管理后台、审计日志与统计**，一条命令即可自托管。
 
-- 技术栈：**Node.js 22+（内置 `node:sqlite`，零原生依赖）+ Express 5 + 本地磁盘存储 + 无构建步骤的原生 JS 单页应用**
+- 技术栈：**Node.js 22+（内置 `node:sqlite`，零原生依赖；Bun 运行时自动回退 `bun:sqlite`）+ Express 5 + 本地磁盘存储 + 无构建步骤的原生 JS 单页应用**
 - 所有第三方预览库都从本机 `node_modules` 白名单分发（`/vendor/*`），**不依赖任何外部 CDN**
 - 数据 100% 在自己的服务器上：`data/omnishare.db` + `data/files/`
 
@@ -208,6 +208,32 @@ location / {
 
 ---
 
+## Prisma Compute 部署（免费档，可选）
+
+Prisma Compute 免费档就能跑（每月 100 万次请求、360 GB·小时内存、4 个活跃 vCPU·小时、10 GB 出站流量），步骤和原版一样点鼠标：
+
+1. 把仓库推送到 GitHub（本仓库）；打开 <https://console.prisma.io> → **New Project** → 选择这个仓库（Prisma Builds，默认 `npm ci` + `npm start`，无需改构建命令）。
+2. 在 **Variables** 里按下面这张表填写（Prisma 要求变量值非空）：
+
+| 变量 | 填什么 | 说明 |
+| --- | --- | --- |
+| `PORT` | `3000` | 应用监听端口（平台通过 `PORT` 注入，本应用会读取它） |
+| `HOST` | `0.0.0.0` | 必须监听所有网卡，平台才能把外部流量路由进来 |
+| `DATA_DIR` | `/tmp/omnishare` | 数据目录（数据库、文件、临时分块）；**平台没有持久磁盘，见下方限制** |
+| `MAX_UPLOAD_MB` | `100` | 单文件上限 100 MB，够用且省空间 |
+| `DEFAULT_QUOTA_MB` | `1024` | 新用户默认配额 1 GB（`0` = 不限） |
+| `CHUNK_SIZE_MB` | `4` | 分块大小 4 MB |
+| `TRUST_PROXY` | `1` | 平台在前面有反向代理，需要读真实 IP 和 HTTPS 协议 |
+| `COOKIE_SECURE` | `1` | 站点是 HTTPS，登录 Cookie 只走加密连接 |
+
+3. 点 **Deploy**，等状态变成 Live，打开分配的 `*.prisma.build` 域名按引导创建管理员即可。
+
+> **重要限制**：Prisma Compute 没有持久文件系统（官方文档明确说明）。`DATA_DIR` 里的 SQLite 数据库和上传的文件只存在于当前实例，**重新部署（push 新提交）或实例重置后会丢失**，适合演示 / 临时分享。要长期保存数据请用下面的 Docker / VPS 部署，或自行把存储换成对象存储 + Postgres。
+>
+> 兼容性：Prisma Compute 的运行时是 Bun（不是 Node）。本项目已做兼容：`server/db.js` 在 `node:sqlite` 不可用时自动回退到 `bun:sqlite`；已用 Bun 1.3.3 跑通全部 14 组冒烟测试。
+
+---
+
 ## 环境变量
 
 可以在 `.env` 中配置（已存在的系统环境变量优先），或直接通过 `docker compose` 的 `environment` 传入。
@@ -363,7 +389,7 @@ omnishare/
 ├── server/
 │   ├── index.js            # 应用组装：安全头、静态资源、/vendor 白名单、路由挂载、错误处理、维护任务
 │   ├── config.js           # 环境变量 / .env 解析、目录与密钥
-│   ├── db.js               # node:sqlite 表结构、设置、配额、审计
+│   ├── db.js               # SQLite 表结构、设置、配额、审计（node:sqlite / bun:sqlite 双运行时）
 │   ├── auth.js             # 会话、限流、CSRF、分享解锁 Cookie、API 令牌
 │   ├── storage.js          # 存储键、流式响应（Range / HEAD / CSP sandbox）
 │   ├── media.js            # 扩展名 → 预览类型 / 文件大类 / MIME
@@ -442,6 +468,7 @@ npm test
 ## 已知限制与路线图
 
 - 存储仅支持本地磁盘（单机）；如需对象存储可替换 `server/storage.js`
+- Prisma Compute 免费档没有持久磁盘，只适合演示；长期使用请用 Docker / VPS（见「Prisma Compute 部署」）
 - 数据库为单个 SQLite 文件（适合个人 / 小团队）；不支持多实例水平扩展
 - `/api/v1/upload` 为单请求流式上传，不支持分块续传（浏览器端上传才支持分块 + 断点续传）
 - 大文档（> 50 MB）在分享页不会自动预览（仍可下载）；PPTX 最多渲染 80 页
