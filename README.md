@@ -215,12 +215,11 @@ location / {
 Prisma Compute 免费档就能跑（每月 100 万次请求、360 GB·小时内存、4 个活跃 vCPU·小时、10 GB 出站流量），步骤和原版一样点鼠标：
 
 1. 把仓库推送到 GitHub（本仓库）；打开 <https://console.prisma.io> → **New Project** → 选择这个仓库（Prisma Builds，默认 `npm ci` + `npm start`，无需改构建命令）。
-2. 在 **Variables** 里按下面这张表填写（Prisma 要求变量值非空）：
+2. 在 **Variables** 里按下面这张表填写（Prisma 要求变量值非空）。**不需要填 `HOST`**：Prisma Compute 会由平台给实例注入 `HOST=0.0.0.0`，程序不设置 `HOST` 时也默认监听 `0.0.0.0`；而且 Console 表单不允许把 `HOST` 填成 `0.0.0.0`（会红字提示 `Points to your own machine. Not saved.`），所以 `.env.example` 已把 `HOST` 注释掉，Variables 列表里不会再出现这一行：
 
 | 变量 | 填什么 | 说明 |
 | --- | --- | --- |
 | `PORT` | `3000` | 应用监听端口（平台通过 `PORT` 注入，本应用会读取它） |
-| `HOST` | `0.0.0.0` | 必须监听所有网卡，平台才能把外部流量路由进来 |
 | `DATA_DIR` | `/tmp/omnishare` | 数据目录（数据库、文件、临时分块）；**平台没有持久磁盘，见下方限制** |
 | `MAX_UPLOAD_MB` | `100` | 单文件上限 100 MB，够用且省空间 |
 | `DEFAULT_QUOTA_MB` | `1024` | 新用户默认配额 1 GB（`0` = 不限） |
@@ -238,7 +237,7 @@ Prisma Compute 免费档就能跑（每月 100 万次请求、360 GB·小时内�
 | `S3_SECRET_ACCESS_KEY` | 创建密钥时返回的 `secretAccessKey`（只显示一次） |
 | `S3_PREFIX` | 可填 `omnishare`（桶内对象前缀，可选） |
 
-   把这 5 个变量和上面表格里的 8 个一起填进同一个 Variables 列表即可；不建桶、不填 `S3_*` 也能跑（文件存实例本地，重新部署会丢）。
+   把这 5 个变量和上面表格里的 7 个一起填进同一个 Variables 列表即可；不建桶、不填 `S3_*` 也能跑（文件存实例本地，重新部署会丢）。
 
 4. **（强烈推荐）把元数据库换成 Prisma Postgres**：在 Prisma Console 里给项目创建一个 **Prisma Postgres** 数据库 → 在该数据库页面点 **Connect to your database** → 点 **Generate new connection string** → 复制 `postgres://` 开头的那一条（**Pooled** 或 **Direct** 都可以，二者都带 `?sslmode=require`）→ 在 Variables 里加一行：
 
