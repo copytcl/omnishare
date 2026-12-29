@@ -115,8 +115,12 @@ app.use((err, req, res, _next) => {
   } else {
     // 其他未知错误：把错误类型和信息简要透出（私有部署，方便直接在界面定位），完整堆栈进服务日志
     console.error("[error]", err);
-    const detail = err && (err.code || err.name) ? `${err.code || err.name}: ${err.message || ""}` : String(err);
-    message = `服务器内部错误：${String(detail).slice(0, 240)}`;
+    if (err?.code === "ERR_INVALID_URL") {
+      message = `配置有误：地址格式不合法（${err.message}）——请检查 S3_ENDPOINT 是否为 https:// 开头的完整网址`;
+    } else {
+      const detail = err && (err.code || err.name) ? `${err.code || err.name}: ${err.message || ""}` : String(err);
+      message = `服务器内部错误：${String(detail).slice(0, 240)}`;
+    }
   }
   if (req.path.startsWith("/api/")) return res.status(status).json({ error: message });
   res.status(status).type("text/plain; charset=utf-8").send(message);

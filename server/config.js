@@ -38,7 +38,7 @@ export const DB_PATH = path.join(DATA_DIR, "omnishare.db");
 export const SECRET_PATH = path.join(DATA_DIR, "secret.key");
 
 // 设置 DATABASE_URL 后使用 PostgreSQL（Prisma Postgres 等）存元数据；不设置则用 DATA_DIR 里的 SQLite
-export const DATABASE_URL = (process.env.DATABASE_URL || "").trim();
+export const DATABASE_URL = clean(process.env.DATABASE_URL);
 
 export const CHUNK_SIZE = Math.floor(num("CHUNK_SIZE_MB", 4) * 1024 * 1024);
 export const MAX_UPLOAD_BYTES = Math.floor(num("MAX_UPLOAD_MB", 2048) * 1024 * 1024);
@@ -46,12 +46,26 @@ export const DEFAULT_QUOTA_BYTES = Math.floor(num("DEFAULT_QUOTA_MB", 10240) * 1
 export const TRUST_PROXY = process.env.TRUST_PROXY === "1";
 export const COOKIE_SECURE = process.env.COOKIE_SECURE === "1";
 
+// 清理环境变量里常见的粘贴残留：首尾空白、成对引号
+function clean(v) {
+  let s = String(v || "").trim();
+  if (s.length >= 2 && ((s[0] === '"' && s.at(-1) === '"') || (s[0] === "'" && s.at(-1) === "'"))) s = s.slice(1, -1).trim();
+  return s;
+}
+
 // 对象存储（S3 兼容）：设置这四个变量后，文件本体改存 S3 桶（例如 Prisma Object Store），
 // 不上传文件本体到本地磁盘；不设置则继续使用本地磁盘 DATA_DIR/files
-export const S3_ENDPOINT = (process.env.S3_ENDPOINT || "").trim();
-export const S3_BUCKET = (process.env.S3_BUCKET || "").trim();
-export const S3_ACCESS_KEY_ID = (process.env.S3_ACCESS_KEY_ID || "").trim();
-export const S3_SECRET_ACCESS_KEY = (process.env.S3_SECRET_ACCESS_KEY || "").trim();
+// S3_ENDPOINT 容错：漏写 https:// 自动补上；去掉末尾多余的 /
+export const S3_ENDPOINT = (() => {
+  let s = clean(process.env.S3_ENDPOINT);
+  if (!s) return "";
+  if (/^S3_ENDPOINT=/i.test(s)) s = s.slice("S3_ENDPOINT=".length).trim(); // 粘贴时带上了变量名
+  if (!/^https?:\/\//i.test(s)) s = "https://" + s.replace(/^\/+/, "");
+  return s.replace(/\/+$/, "");
+})();
+export const S3_BUCKET = clean(process.env.S3_BUCKET);
+export const S3_ACCESS_KEY_ID = clean(process.env.S3_ACCESS_KEY_ID);
+export const S3_SECRET_ACCESS_KEY = clean(process.env.S3_SECRET_ACCESS_KEY);
 // Prisma Object Store（t3.storage.dev / Tigris）要求 region=auto 且虚拟主机风格寻址（bucket 在域名里）；
 // AWS S3 / R2 也接受 auto。自建 MinIO 这类只支持路径风格的，设 S3_FORCE_PATH_STYLE=1
 export const S3_REGION = (process.env.S3_REGION || "auto").trim();
@@ -63,7 +77,7 @@ export const SESSION_DAYS = 30;
 export const SHARE_UNLOCK_DAYS = 7;
 export const TRASH_RETENTION_DAYS = 30;
 export const STALE_UPLOAD_HOURS = 24;
-export const VERSION = "1.0.1";
+export const VERSION = "1.0.2";
 
 for (const dir of [DATA_DIR, FILES_DIR, TMP_DIR]) {
   fs.mkdirSync(dir, { recursive: true });
