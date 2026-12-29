@@ -6,7 +6,7 @@ import zlib from "node:zlib";
 import crypto from "node:crypto";
 import { db, setSetting, userCount, audit } from "../server/db.js";
 import { nowIso, newId, hashPassword, encryptSecret, formatBytes } from "../server/utils.js";
-import { storagePath, newStorageKey } from "../server/storage.js";
+import { newStorageKey, saveBufferToStorage } from "../server/storage.js";
 import { mimeFor, kindOf } from "../server/media.js";
 import { DATA_DIR, VERSION } from "../server/config.js";
 
@@ -79,15 +79,13 @@ if (existing > 0) {
 }
 
 // ---------- 3. 示例文件 ----------
-function addFile(name, content, { starred = 0, daysAgo = 0, downloads = 0 } = {}) {
+async function addFile(name, content, { starred = 0, daysAgo = 0, downloads = 0 } = {}) {
   const buf = Buffer.isBuffer(content) ? content : Buffer.from(content, "utf8");
   const id = newId(16);
   const key = newStorageKey(id);
-  const dest = storagePath(key);
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.writeFileSync(dest, buf);
   const ts = new Date(Date.now() - daysAgo * 86400_000).toISOString();
   const mime = mimeFor(name, "");
+  await saveBufferToStorage(buf, key, mime);
   db.prepare("INSERT INTO files (id, owner_id, name, mime, size, storage_key, sha256, kind, starred, download_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(id, demo.id, name, mime, buf.length, key, crypto.createHash("sha256").update(buf).digest("hex"), kindOf(name, mime), starred, downloads, ts, ts);
   if (downloads > 0) {
@@ -179,11 +177,11 @@ const banner = makePng(960, 540, (x, y, w, h) => {
   return [Math.min(255, r) | 0, Math.min(255, g) | 0, Math.min(255, b) | 0];
 });
 
-const fWelcome = addFile("欢迎使用 OmniShare.md", welcomeMd, { starred: 1, daysAgo: 3, downloads: 9 });
-const fBanner = addFile("omnishare-banner.png", banner, { daysAgo: 2, downloads: 4 });
-const fJson = addFile("features.json", dataJson, { daysAgo: 1, downloads: 2 });
-const fJs = addFile("api-example.js", snippetJs, { daysAgo: 1 });
-const fTxt = addFile("使用小贴士.txt", notesTxt, { daysAgo: 0 });
+const fWelcome = await addFile("欢迎使用 OmniShare.md", welcomeMd, { starred: 1, daysAgo: 3, downloads: 9 });
+const fBanner = await addFile("omnishare-banner.png", banner, { daysAgo: 2, downloads: 4 });
+const fJson = await addFile("features.json", dataJson, { daysAgo: 1, downloads: 2 });
+const fJs = await addFile("api-example.js", snippetJs, { daysAgo: 1 });
+const fTxt = await addFile("使用小贴士.txt", notesTxt, { daysAgo: 0 });
 
 // ---------- 4. 示例分享链接 ----------
 function addShare(file, { password = null, expiresInDays = null, maxDownloads = null, disabled = 0, note = "", downloadCount = 0, viewCount = 0 } = {}) {

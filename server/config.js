@@ -43,6 +43,17 @@ export const DEFAULT_QUOTA_BYTES = Math.floor(num("DEFAULT_QUOTA_MB", 10240) * 1
 export const TRUST_PROXY = process.env.TRUST_PROXY === "1";
 export const COOKIE_SECURE = process.env.COOKIE_SECURE === "1";
 
+// 对象存储（S3 兼容）：设置这四个变量后，文件本体改存 S3 桶（例如 Prisma Object Store），
+// 不上传文件本体到本地磁盘；不设置则继续使用本地磁盘 DATA_DIR/files
+export const S3_ENDPOINT = (process.env.S3_ENDPOINT || "").trim();
+export const S3_BUCKET = (process.env.S3_BUCKET || "").trim();
+export const S3_ACCESS_KEY_ID = (process.env.S3_ACCESS_KEY_ID || "").trim();
+export const S3_SECRET_ACCESS_KEY = (process.env.S3_SECRET_ACCESS_KEY || "").trim();
+export const S3_REGION = (process.env.S3_REGION || "us-east-1").trim();
+export const S3_FORCE_PATH_STYLE = process.env.S3_FORCE_PATH_STYLE !== "0";
+export const S3_PREFIX = (process.env.S3_PREFIX || "").replace(/^\/+|\/+$/g, "");
+export const USE_S3 = !!(S3_ENDPOINT && S3_BUCKET && S3_ACCESS_KEY_ID && S3_SECRET_ACCESS_KEY);
+
 export const SESSION_DAYS = 30;
 export const SHARE_UNLOCK_DAYS = 7;
 export const TRASH_RETENTION_DAYS = 30;

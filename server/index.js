@@ -18,6 +18,7 @@ import publicRoutes from "./routes/public.js";
 import statsRoutes from "./routes/stats.js";
 import { tokensRouter, v1Router } from "./routes/tokens.js";
 import { purgeTrash } from "./maintenance.js";
+import { storageBackend } from "./storage.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -113,10 +114,10 @@ app.use((err, req, res, _next) => {
 });
 
 // ---------- 后台维护任务 ----------
-function runMaintenance() {
+async function runMaintenance() {
   try { purgeExpiredSessions(); } catch (e) { console.error("[maintenance] sessions:", e.message); }
   try { cleanupStaleUploads(); } catch (e) { console.error("[maintenance] uploads:", e.message); }
-  try { const n = purgeTrash(); if (n) console.log(`[maintenance] 清理过期回收站文件 ${n} 个`); } catch (e) { console.error("[maintenance] trash:", e.message); }
+  try { const n = await purgeTrash(); if (n) console.log(`[maintenance] 清理过期回收站文件 ${n} 个`); } catch (e) { console.error("[maintenance] trash:", e.message); }
 }
 
 export function start() {
@@ -128,6 +129,7 @@ export function start() {
     console.log(`\n  ✦ OmniShare v${VERSION} 已启动`);
     console.log(`  ➜ 本机访问:   http://localhost:${PORT}`);
     console.log(`  ➜ 数据目录:   ${DATA_DIR}`);
+    console.log(`  ➜ 文件存储:   ${storageBackend === "s3" ? "S3 对象存储" : "本地磁盘"}`);
     console.log(userCount() === 0 ? "  ➜ 首次使用:   打开页面初始化管理员账号\n" : "  ➜ 已有账号:   打开页面登录\n");
   });
   server.requestTimeout = 0; // 大文件上传/下载可能持续很久，不设整体超时

@@ -91,13 +91,13 @@ router.patch("/users/:id", wrap((req, res) => {
   res.json({ user: adminUserList().find((u) => u.id === target.id) });
 }));
 
-router.delete("/users/:id", wrap((req, res) => {
+router.delete("/users/:id", wrap(async (req, res) => {
   const target = db.prepare("SELECT * FROM users WHERE id = ?").get(req.params.id);
   if (!target) throw new HttpError(404, "用户不存在");
   if (target.id === req.user.id) throw new HttpError(400, "不能删除自己的账号");
 
   const files = db.prepare("SELECT storage_key FROM files WHERE owner_id = ?").all(target.id);
-  for (const f of files) removeStorage(f.storage_key);
+  await Promise.all(files.map((f) => removeStorage(f.storage_key)));
   const uploads = db.prepare("SELECT id FROM uploads WHERE owner_id = ?").all(target.id);
   for (const u of uploads) { try { fs.rmSync(uploadTmpDir(u.id), { recursive: true, force: true }); } catch {} }
   db.prepare("DELETE FROM users WHERE id = ?").run(target.id); // 外键级联清理文件、分享、令牌、会话

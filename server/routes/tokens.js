@@ -8,7 +8,7 @@ import { Router } from "express";
 import { db, quotaOf, usedBytesOf, siteLimits, audit, getSetting } from "../db.js";
 import { requireAuth, requireAuthOrToken, createApiToken } from "../auth.js";
 import { serializeUser, serializeFile, serializeShare, baseUrlOf } from "../serialize.js";
-import { storagePath, newStorageKey, streamFile } from "../storage.js";
+import { newStorageKey, streamFile, saveToStorage } from "../storage.js";
 import { mimeFor, kindOf } from "../media.js";
 import { nowIso, newId, sanitizeFilename, formatBytes, likePattern, clientIp, wrap, HttpError } from "../utils.js";
 import { TMP_DIR } from "../config.js";
@@ -95,11 +95,14 @@ v1Router.post("/upload", wrap(async (req, res) => {
     throw new HttpError(400, "上传不完整，请重试");
   }
 
-  const dest = storagePath(key);
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.renameSync(tmpPath, dest);
-
   const mime = mimeFor(name, String(req.headers["content-type"] || ""));
+  try {
+    await saveToStorage(tmpPath, key, mime);
+  } catch (e) {
+    fs.rmSync(tmpPath, { force: true });
+    throw e;
+  }
+
   const now = nowIso();
   db.prepare("INSERT INTO files (id, owner_id, name, mime, size, storage_key, sha256, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(id, req.user.id, name, mime, declared, key, hash.digest("hex"), kindOf(name, mime), now, now);
@@ -135,10 +138,10 @@ v1Router.delete("/files/:id", wrap((req, res) => {
 }));
 
 // v1 文件下载/预览（令牌或会话均可）
-function sendV1File(req, res, inline) {
+async function sendV1File(req, res, inline) {
   const row = db.prepare("SELECT * FROM files WHERE id = ? AND owner_id = ?").get(req.params.id, req.user.id);
   if (!row || row.deleted_at) throw new HttpError(404, "文件不存在");
-  streamFile(req, res, { filePath: storagePath(row.storage_key), size: row.size, mime: row.mime, filename: row.name, inline });
+  await streamFile(req, res, { key: row.storage_key, size: row.size, mime: row.mime, filename: row.name, inline });
 }
 v1Router.get("/files/:id/raw", wrap((req, res) => sendV1File(req, res, true)));
 v1Router.get("/files/:id/download", wrap((req, res) => sendV1File(req, res, false)));

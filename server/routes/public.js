@@ -4,7 +4,7 @@ import { db, getSetting } from "../db.js";
 import { isShareUnlocked, markShareUnlocked, unlockLimiter } from "../auth.js";
 import { verifyPassword, nowIso, clientIp, wrap } from "../utils.js";
 import { baseUrlOf } from "../serialize.js";
-import { streamFile, storagePath } from "../storage.js";
+import { streamFile } from "../storage.js";
 import { shareStatusPage, sharePasswordPage, sharePage } from "../pages.js";
 import { previewKind, mimeFor } from "../media.js";
 
@@ -54,7 +54,7 @@ function needsPassword(req, share) {
   return !!share.password_hash && !isShareUnlocked(req, share);
 }
 
-function doDownload(req, res, share) {
+async function doDownload(req, res, share) {
   if (req.method !== "HEAD") {
     const now = nowIso();
     db.prepare("UPDATE shares SET download_count = download_count + 1, last_access_at = ? WHERE id = ?").run(now, share.id);
@@ -62,8 +62,8 @@ function doDownload(req, res, share) {
     db.prepare("INSERT INTO download_logs (file_id, share_id, kind, ip, user_agent, created_at) VALUES (?, ?, 'download', ?, ?, ?)")
       .run(share.file_id, share.id, clientIp(req), String(req.headers["user-agent"] || "").slice(0, 300), now);
   }
-  streamFile(req, res, {
-    filePath: storagePath(share.storage_key),
+  await streamFile(req, res, {
+    key: share.storage_key,
     size: share.file_size,
     mime: share.file_mime || mimeFor(share.file_name),
     filename: share.file_name,
@@ -133,7 +133,7 @@ router.post("/f/:token/unlock", wrap((req, res) => {
 }));
 
 // 下载（按钮 / 下载地址）
-router.get("/f/:token/download", wrap((req, res) => {
+router.get("/f/:token/download", wrap(async (req, res) => {
   const share = findShare(req.params.token);
   if (!share) {
     return sendProblem(res, { status: 404, icon: "ghost", title: "分享链接不存在", message: "链接可能输入有误，或分享已被撤销。" });
@@ -141,19 +141,19 @@ router.get("/f/:token/download", wrap((req, res) => {
   const problem = shareProblem(share);
   if (problem) return sendProblem(res, problem);
   if (needsPassword(req, share)) return res.redirect(302, `/f/${share.id}`);
-  doDownload(req, res, share);
+  await doDownload(req, res, share);
 }));
 
 // 内联内容：图片/视频/PDF/文本预览读取
-router.get("/f/:token/raw", wrap((req, res) => {
+router.get("/f/:token/raw", wrap(async (req, res) => {
   const share = findShare(req.params.token);
   if (!share) return res.status(404).type("text/plain").send("Not Found");
   const problem = shareProblem(share);
   if (problem) return res.status(problem.status).type("text/plain").send(problem.title);
   if (needsPassword(req, share)) return res.status(403).type("text/plain").send("需要输入分享密码");
 
-  streamFile(req, res, {
-    filePath: storagePath(share.storage_key),
+  await streamFile(req, res, {
+    key: share.storage_key,
     size: share.file_size,
     mime: share.file_mime || mimeFor(share.file_name),
     filename: share.file_name,

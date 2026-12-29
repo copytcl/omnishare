@@ -7,7 +7,7 @@ import { Transform } from "node:stream";
 import { Router } from "express";
 import { db, quotaOf, usedBytesOf, audit, siteLimits } from "../db.js";
 import { requireAuth } from "../auth.js";
-import { uploadTmpDir, newStorageKey, storagePath } from "../storage.js";
+import { uploadTmpDir, newStorageKey, saveToStorage } from "../storage.js";
 import { serializeFile } from "../serialize.js";
 import { mimeFor, kindOf } from "../media.js";
 import { nowIso, newId, sanitizeFilename, formatBytes, clientIp, wrap, HttpError } from "../utils.js";
@@ -157,8 +157,6 @@ router.post("/:id/complete", wrap(async (req, res) => {
 
   const fileId = newId(16);
   const storageKey = newStorageKey(fileId);
-  const destPath = storagePath(storageKey);
-  fs.mkdirSync(path.dirname(destPath), { recursive: true });
   const assemblePath = path.join(TMP_DIR, `assemble-${fileId}.part`);
 
   const hash = crypto.createHash("sha256");
@@ -181,7 +179,12 @@ router.post("/:id/complete", wrap(async (req, res) => {
     throw e;
   }
   const sha256 = hash.digest("hex");
-  fs.renameSync(assemblePath, destPath);
+  try {
+    await saveToStorage(assemblePath, storageKey, upload.mime);
+  } catch (e) {
+    fs.rmSync(assemblePath, { force: true });
+    throw e;
+  }
 
   const now = nowIso();
   db.prepare("INSERT INTO files (id, owner_id, name, mime, size, storage_key, sha256, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")

@@ -4,7 +4,7 @@ import { Router } from "express";
 import archiver from "archiver";
 import { db, quotaOf, usedBytesOf, audit } from "../db.js";
 import { requireAuth } from "../auth.js";
-import { storagePath, streamFile, removeStorage } from "../storage.js";
+import { streamFile, removeStorage, openStorageStream } from "../storage.js";
 import { serializeFile } from "../serialize.js";
 import { kindOf, mimeFor } from "../media.js";
 import { nowIso, sanitizeFilename, likePattern, clientIp, wrap, HttpError } from "../utils.js";
@@ -55,16 +55,16 @@ router.get("/", wrap((req, res) => {
 }));
 
 // ---------- 回收站清空（注意要放在 /:id 路由前面）----------
-router.delete("/trash", wrap((req, res) => {
+router.delete("/trash", wrap(async (req, res) => {
   const rows = db.prepare("SELECT id, storage_key FROM files WHERE owner_id = ? AND deleted_at IS NOT NULL").all(req.user.id);
-  for (const r of rows) removeStorage(r.storage_key);
+  await Promise.all(rows.map((r) => removeStorage(r.storage_key)));
   db.prepare("DELETE FROM files WHERE owner_id = ? AND deleted_at IS NOT NULL").run(req.user.id);
   audit(req.user.id, "file.trash.empty", `清空回收站，共 ${rows.length} 个文件`, clientIp(req));
   res.json({ ok: true, removed: rows.length });
 }));
 
 // ---------- 批量操作 ----------
-router.post("/batch", wrap((req, res) => {
+router.post("/batch", wrap(async (req, res) => {
   const { action, ids } = req.body || {};
   if (!Array.isArray(ids) || ids.length === 0) throw new HttpError(400, "未选择文件");
   if (ids.length > 200) throw new HttpError(400, "一次最多操作 200 个文件");
@@ -91,7 +91,7 @@ router.post("/batch", wrap((req, res) => {
     const stmt = db.prepare("DELETE FROM files WHERE id = ? AND owner_id = ?");
     for (const r of rows) {
       if (!r.deleted_at) continue; // 只允许彻底删除回收站里的文件
-      removeStorage(r.storage_key);
+      await removeStorage(r.storage_key);
       affected += Number(stmt.run(r.id, req.user.id).changes);
     }
     audit(req.user.id, "file.delete", `彻底删除 ${affected} 个文件`, clientIp(req));
@@ -106,7 +106,7 @@ router.post("/batch", wrap((req, res) => {
 }));
 
 // ---------- 批量打包下载 ----------
-router.post("/zip", wrap((req, res) => {
+router.post("/zip", wrap(async (req, res) => {
   const { ids } = req.body || {};
   if (!Array.isArray(ids) || ids.length === 0) throw new HttpError(400, "未选择文件");
   if (ids.length > 500) throw new HttpError(400, "一次最多打包 500 个文件");
@@ -138,7 +138,7 @@ router.post("/zip", wrap((req, res) => {
       name = dot > 0 ? `${name.slice(0, dot)} (${count})${name.slice(dot)}` : `${name} (${count})`;
     }
     try {
-      archive.append(fs.createReadStream(storagePath(r.storage_key)), { name });
+      archive.append(await openStorageStream(r.storage_key), { name });
     } catch (e) {
       console.error("[zip] 跳过不存在文件:", r.name, e.message);
     }
@@ -191,36 +191,36 @@ router.post("/:id/restore", wrap((req, res) => {
   res.json({ file: serializeFile(db.prepare("SELECT * FROM files WHERE id = ?").get(row.id)) });
 }));
 
-router.delete("/:id/permanent", wrap((req, res) => {
+router.delete("/:id/permanent", wrap(async (req, res) => {
   const row = ownFile(req, req.params.id);
   if (!row.deleted_at) throw new HttpError(400, "请先将文件移入回收站");
-  removeStorage(row.storage_key);
+  await removeStorage(row.storage_key);
   db.prepare("DELETE FROM files WHERE id = ?").run(row.id);
   audit(req.user.id, "file.delete", `彻底删除：${row.name}`, clientIp(req));
   res.json({ ok: true });
 }));
 
 // 所有者在线预览：内联输出，支持 Range
-router.get("/:id/raw", wrap((req, res) => {
+router.get("/:id/raw", wrap(async (req, res) => {
   const row = ownFile(req, req.params.id);
   if (row.deleted_at) throw new HttpError(404, "文件在回收站中");
   if (req.query.dl === "1") {
     db.prepare("UPDATE files SET download_count = download_count + 1 WHERE id = ?").run(row.id);
     db.prepare("INSERT INTO download_logs (file_id, share_id, kind, ip, user_agent, created_at) VALUES (?, NULL, 'download', ?, ?, ?)")
       .run(row.id, clientIp(req), String(req.headers["user-agent"] || "").slice(0, 300), nowIso());
-    return streamFile(req, res, { filePath: storagePath(row.storage_key), size: row.size, mime: row.mime, filename: row.name, inline: false });
+    return await streamFile(req, res, { key: row.storage_key, size: row.size, mime: row.mime, filename: row.name, inline: false });
   }
-  streamFile(req, res, { filePath: storagePath(row.storage_key), size: row.size, mime: row.mime, filename: row.name, inline: true, cacheControl: "private, max-age=3600" });
+  await streamFile(req, res, { key: row.storage_key, size: row.size, mime: row.mime, filename: row.name, inline: true, cacheControl: "private, max-age=3600" });
 }));
 
 // 所有者下载（计入下载次数）
-router.get("/:id/download", wrap((req, res) => {
+router.get("/:id/download", wrap(async (req, res) => {
   const row = ownFile(req, req.params.id);
   if (row.deleted_at) throw new HttpError(404, "文件在回收站中");
   db.prepare("UPDATE files SET download_count = download_count + 1 WHERE id = ?").run(row.id);
   db.prepare("INSERT INTO download_logs (file_id, share_id, kind, ip, user_agent, created_at) VALUES (?, NULL, 'download', ?, ?, ?)")
     .run(row.id, clientIp(req), String(req.headers["user-agent"] || "").slice(0, 300), nowIso());
-  streamFile(req, res, { filePath: storagePath(row.storage_key), size: row.size, mime: row.mime, filename: row.name, inline: false });
+  await streamFile(req, res, { key: row.storage_key, size: row.size, mime: row.mime, filename: row.name, inline: false });
 }));
 
 export default router;
