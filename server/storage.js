@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { FILES_DIR, TMP_DIR, USE_S3, S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_REGION, S3_FORCE_PATH_STYLE, S3_PREFIX } from "./config.js";
 import { needsSandbox } from "./media.js";
 
@@ -91,6 +92,31 @@ export async function saveToStorage(tmpPath, key, mime) {
     bodyStream.destroy();
   }
   fs.rmSync(tmpPath, { force: true });
+}
+
+/**
+ * 直接把一个可读流写入存储（分块合并时边拼边传，不在磁盘上生成整文件）：
+ * 本地 = 流式写目标文件；S3 = PutObject 流式上传，必须提供准确的 ContentLength。
+ */
+export async function saveStreamToStorage(body, size, key, mime) {
+  if (!USE_S3) {
+    const dest = storagePath(key);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    await pipeline(body, fs.createWriteStream(dest));
+    return;
+  }
+  try {
+    await s3.send(new Cmd.PutObjectCommand({
+      Bucket: S3_BUCKET,
+      Key: objectKey(key),
+      Body: body,
+      ContentLength: size,
+      ContentType: mime || "application/octet-stream",
+    }));
+  } catch (e) {
+    body.destroy?.();
+    throw e;
+  }
 }
 
 /** 直接把一段内存数据写入存储（演示数据脚本用） */

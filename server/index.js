@@ -71,7 +71,7 @@ app.get("/", (req, res) => {
 });
 
 // ---------- API 路由 ----------
-app.get("/api/health", (req, res) => res.json({ ok: true, name: "OmniShare", version: VERSION, time: new Date().toISOString() }));
+app.get("/api/health", (req, res) => res.json({ ok: true, name: "OmniShare", version: VERSION, storage: storageBackend, db: DB_KIND, time: new Date().toISOString() }));
 app.use("/api", attachAuth, csrfGuard);
 app.use("/api/auth", authRoutes);
 app.use("/api/uploads", uploadRoutes);
@@ -109,10 +109,14 @@ app.use((err, req, res, _next) => {
   } else if (err && (err.$metadata || err.Code || /^S3/i.test(err.name || ""))) {
     // 对象存储（S3 兼容）返回的错误：把错误码透出到界面，方便排查 S3_* 变量或桶权限问题
     status = 502;
-    message = `对象存储出错（${err.Code || err.name || "未知错误"}），请检查 S3_* 环境变量与桶权限`;
-    console.error("[error] S3:", err.Code || err.name, err.message);
+    const meta = err.$metadata || {};
+    message = `对象存储出错（${err.Code || err.name || "未知错误"}${meta.httpStatusCode ? " / HTTP " + meta.httpStatusCode : ""}）：${String(err.message || "").slice(0, 220)}`;
+    console.error("[error] S3:", err.Code || err.name, err.message, err.$metadata);
   } else {
+    // 其他未知错误：把错误类型和信息简要透出（私有部署，方便直接在界面定位），完整堆栈进服务日志
     console.error("[error]", err);
+    const detail = err && (err.code || err.name) ? `${err.code || err.name}: ${err.message || ""}` : String(err);
+    message = `服务器内部错误：${String(detail).slice(0, 240)}`;
   }
   if (req.path.startsWith("/api/")) return res.status(status).json({ error: message });
   res.status(status).type("text/plain; charset=utf-8").send(message);

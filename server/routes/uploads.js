@@ -3,11 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { pipeline } from "node:stream/promises";
-import { Transform } from "node:stream";
+import { Transform, Readable } from "node:stream";
 import { Router } from "express";
 import { db, quotaOf, usedBytesOf, audit, siteLimits } from "../db.js";
 import { requireAuth } from "../auth.js";
-import { uploadTmpDir, newStorageKey, saveToStorage } from "../storage.js";
+import { uploadTmpDir, newStorageKey, saveStreamToStorage } from "../storage.js";
 import { serializeFile } from "../serialize.js";
 import { mimeFor, kindOf } from "../media.js";
 import { nowIso, newId, sanitizeFilename, formatBytes, clientIp, wrap, HttpError } from "../utils.js";
@@ -157,34 +157,31 @@ router.post("/:id/complete", wrap(async (req, res) => {
 
   const fileId = newId(16);
   const storageKey = newStorageKey(fileId);
-  const assemblePath = path.join(TMP_DIR, `assemble-${fileId}.part`);
 
+  // 边顺序读取分块、边计算哈希、边写入正式存储：不在临时目录拼出整文件，避免临时盘空间不足
   const hash = crypto.createHash("sha256");
-  const out = fs.createWriteStream(assemblePath);
-  try {
-    for (let i = 0; i < upload.total_chunks; i++) {
-      const stream = fs.createReadStream(path.join(dir, String(i)));
-      for await (const chunk of stream) {
-        hash.update(chunk);
-        if (!out.write(chunk)) await new Promise((r) => out.once("drain", r));
-      }
+  const hashStream = new Transform({
+    transform(chunk, _enc, cb) {
+      hash.update(chunk);
+      cb(null, chunk);
+    },
+  });
+  const chunkPaths = [];
+  for (let i = 0; i < upload.total_chunks; i++) chunkPaths.push(path.join(dir, String(i)));
+  async function* concatChunks() {
+    for (const p of chunkPaths) {
+      const chunkStream = fs.createReadStream(p);
+      for await (const c of chunkStream) yield c;
     }
-    await new Promise((resolve, reject) => {
-      out.on("error", reject);
-      out.end(resolve);
-    });
+  }
+  const body = Readable.from(concatChunks()).pipe(hashStream);
+  try {
+    await saveStreamToStorage(body, upload.size, storageKey, upload.mime);
   } catch (e) {
-    out.destroy();
-    fs.rmSync(assemblePath, { force: true });
+    body.destroy();
     throw e;
   }
   const sha256 = hash.digest("hex");
-  try {
-    await saveToStorage(assemblePath, storageKey, upload.mime);
-  } catch (e) {
-    fs.rmSync(assemblePath, { force: true });
-    throw e;
-  }
 
   const now = nowIso();
   await db.prepare("INSERT INTO files (id, owner_id, name, mime, size, storage_key, sha256, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
