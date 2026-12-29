@@ -1,0 +1,129 @@
+/* OmniShare 在线预览模块样式（SPA 弹窗与公开分享页共用） */
+.pv-root { width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column; color: #e9edf5; font-size: 14px; text-align: left; }
+.pv-root * { box-sizing: border-box; }
+
+.pv-loading { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: #9aa4b8; min-height: 220px; }
+.pv-spinner { width: 30px; height: 30px; border-radius: 50%; border: 3px solid rgba(255,255,255,.12); border-top-color: #22d3ee; animation: pv-spin .8s linear infinite; }
+@keyframes pv-spin { to { transform: rotate(360deg); } }
+
+/* ---------- 图片 ---------- */
+.pv-image-wrap { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: auto; border-radius: 14px; padding: 10px; background: radial-gradient(circle at 50% 40%, rgba(40, 52, 80, .45), rgba(7, 10, 18, .55)); }
+.pv-image { max-width: 100%; max-height: 100%; border-radius: 8px; box-shadow: 0 18px 50px rgba(0, 0, 0, .5); cursor: zoom-in; transition: transform .2s ease; }
+.pv-image-wrap.zoomed { align-items: flex-start; justify-content: flex-start; }
+.pv-image-wrap.zoomed .pv-image { max-width: none; max-height: none; cursor: zoom-out; }
+.pv-tip { padding: 8px 4px 0; font-size: 12px; color: #8892a6; text-align: center; }
+
+/* ---------- 视频 / 音频 ---------- */
+.pv-video-wrap { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #000; border-radius: 14px; overflow: hidden; }
+.pv-video { width: 100%; height: 100%; max-height: 100%; object-fit: contain; background: #000; outline: none; }
+.pv-audio-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 30px 16px; background: radial-gradient(circle at 50% 30%, rgba(124, 92, 255, .22), rgba(10, 14, 24, .4) 65%); border-radius: 14px; }
+.pv-audio-disc { width: 112px; height: 112px; border-radius: 50%; display: grid; place-items: center; color: #e9edf5; background: conic-gradient(from 210deg, #7c5cff, #22d3ee, #34d399, #7c5cff); box-shadow: 0 16px 40px rgba(34, 211, 238, .25); animation: pv-spin 14s linear infinite; }
+.pv-audio-disc svg { width: 44px; height: 44px; }
+.pv-audio-name { max-width: 90%; text-align: center; font-weight: 600; font-size: 15px; word-break: break-all; }
+.pv-audio-wrap audio { width: min(520px, 100%); }
+.pv-audio-meta { color: #8b95aa; font-size: 12px; }
+
+/* ---------- PDF ---------- */
+.pv-pdf-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.pv-pdf { width: 100%; flex: 1; min-height: 480px; border: 0; border-radius: 12px; background: #fff; }
+.pv-pdf-note { font-size: 12px; color: #8892a6; text-align: center; }
+.pv-pdf-note a { color: #67e8f9; }
+
+/* ---------- 文档（Markdown / Word） ---------- */
+.pv-doc-scroll { flex: 1; min-height: 0; overflow: auto; border-radius: 14px; background: #e8e6df; padding: 22px 16px; }
+.pv-doc { width: 100%; max-width: 860px; margin: 0 auto; background: #fbfaf6; color: #1f2430; border-radius: 10px; padding: 40px 46px; font-family: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif; font-size: 15px; line-height: 1.8; box-shadow: 0 16px 50px rgba(0, 0, 0, .28); overflow-wrap: anywhere; }
+.pv-doc > :first-child { margin-top: 0; }
+.pv-doc > :last-child { margin-bottom: 0; }
+.pv-doc h1, .pv-doc h2, .pv-doc h3, .pv-doc h4 { margin: 1.4em 0 .6em; line-height: 1.35; color: #111827; font-weight: 700; }
+.pv-doc h1 { font-size: 1.75em; padding-bottom: .3em; border-bottom: 1px solid #e5e1d6; }
+.pv-doc h2 { font-size: 1.4em; padding-bottom: .25em; border-bottom: 1px solid #ece8dd; }
+.pv-doc h3 { font-size: 1.18em; }
+.pv-doc p { margin: .7em 0; }
+.pv-doc a { color: #4f46e5; text-decoration: underline; text-underline-offset: 3px; }
+.pv-doc img { max-width: 100%; height: auto; border-radius: 6px; }
+.pv-doc blockquote { margin: 1em 0; padding: .4em 1em; border-left: 4px solid #c7c1ae; background: #f2efe6; color: #4b5563; border-radius: 0 6px 6px 0; }
+.pv-doc code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em; background: #efebe0; padding: .15em .4em; border-radius: 5px; }
+.pv-doc pre { margin: 1em 0; padding: 14px 16px; background: #14171f; color: #e5e7eb; border-radius: 10px; overflow: auto; line-height: 1.55; }
+.pv-doc pre code { background: transparent; padding: 0; color: inherit; font-size: 13px; }
+.pv-doc table { border-collapse: collapse; margin: 1em 0; width: 100%; font-size: .92em; display: block; overflow-x: auto; }
+.pv-doc th, .pv-doc td { border: 1px solid #d6d1c2; padding: 7px 11px; text-align: left; }
+.pv-doc th { background: #f0ece1; font-weight: 600; }
+.pv-doc ul, .pv-doc ol { padding-left: 1.6em; margin: .7em 0; }
+.pv-doc hr { border: 0; border-top: 1px solid #ddd8ca; margin: 1.6em 0; }
+.pv-doc input[type="checkbox"] { margin-right: 6px; }
+
+/* ---------- 表格 ---------- */
+.pv-sheet { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.pv-sheet-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.pv-sheet-tab { border: 1px solid rgba(255, 255, 255, .12); background: rgba(255, 255, 255, .05); color: #cbd5e1; padding: 6px 14px; border-radius: 999px; font-size: 13px; cursor: pointer; transition: all .15s; }
+.pv-sheet-tab:hover { background: rgba(255, 255, 255, .1); }
+.pv-sheet-tab.active { background: linear-gradient(135deg, #7c5cff, #22d3ee); color: #fff; border-color: transparent; font-weight: 600; }
+.pv-sheet-meta { font-size: 12px; color: #8892a6; }
+.pv-table-wrap { flex: 1; min-height: 0; overflow: auto; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .1); background: #fff; }
+.pv-table { border-collapse: collapse; font-size: 13px; color: #1f2937; min-width: 100%; }
+.pv-table th, .pv-table td { border: 1px solid #e5e7eb; padding: 6px 10px; max-width: 360px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pv-table thead th { position: sticky; top: 0; background: #f3f4f6; font-weight: 600; z-index: 1; }
+.pv-table td.pv-rowhead, .pv-table th.pv-rowhead { background: #f9fafb; color: #6b7280; text-align: center; font-weight: 500; position: sticky; left: 0; }
+.pv-empty { flex: 1; display: grid; place-items: center; color: #8892a6; padding: 40px; }
+
+/* ---------- 代码 / 文本 ---------- */
+.pv-code-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; background: #0d1117; border: 1px solid rgba(255, 255, 255, .09); }
+.pv-code-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 14px; background: #161b22; border-bottom: 1px solid rgba(255, 255, 255, .07); font-size: 12px; color: #8b949e; }
+.pv-code-bar .pv-code-lang { color: #58a6ff; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
+.pv-code-bar button { border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .04); color: #c9d1d9; border-radius: 7px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
+.pv-code-bar button:hover { background: rgba(255, 255, 255, .1); }
+.pv-code { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 16px 18px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 13px; line-height: 1.65; color: #e6edf3; white-space: pre; tab-size: 2; }
+.pv-code code { font-family: inherit; }
+.pv-code .hljs { background: transparent; padding: 0; }
+
+/* ---------- PPTX ---------- */
+.pv-ppt { flex: 1; min-height: 0; overflow: auto; padding: 16px; border-radius: 14px; background: #0b0e16; display: flex; flex-direction: column; gap: 20px; }
+.pv-slide-wrap { flex: none; }
+.pv-slide-no { font-size: 12px; color: #8b95aa; margin: 0 0 6px 2px; }
+.pv-slide { position: relative; width: 100%; aspect-ratio: var(--ratio, 16 / 9); background: #fff; border-radius: 8px; overflow: hidden; container-type: inline-size; box-shadow: 0 14px 40px rgba(0, 0, 0, .45); color: #111; }
+.pv-slide-item { position: absolute; overflow: hidden; }
+.pv-slide-text { white-space: pre-wrap; word-break: break-word; line-height: 1.28; }
+.pv-slide-text p { margin: 0 0 .35em; }
+.pv-slide-img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.pv-slide-table { width: 100%; height: 100%; border-collapse: collapse; font-size: 1.1cqw; background: #fff; }
+.pv-slide-table td { border: 1px solid #999; padding: 0.35cqw; vertical-align: top; white-space: pre-wrap; overflow: hidden; }
+
+/* ---------- ZIP ---------- */
+.pv-zip { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.pv-zip-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: #9aa4b8; padding: 0 2px; }
+.pv-zip-list { flex: 1; min-height: 0; overflow: auto; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .03); }
+.pv-zip-row { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-bottom: 1px solid rgba(255, 255, 255, .06); font-size: 13px; }
+.pv-zip-row:last-child { border-bottom: 0; }
+.pv-zip-row:hover { background: rgba(255, 255, 255, .05); }
+.pv-zip-ico { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: rgba(124, 92, 255, .18); color: #b7a6ff; font-size: 10px; font-weight: 700; }
+.pv-zip-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #dbe3ef; }
+.pv-zip-size { flex: none; color: #8892a6; font-size: 12px; }
+.pv-zip-btn { flex: none; border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .04); color: #cbd5e1; border-radius: 7px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+.pv-zip-btn:hover { background: rgba(255, 255, 255, .12); }
+.pv-zip-preview { flex: none; height: 46%; min-height: 220px; display: flex; flex-direction: column; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .12); background: #0c1019; overflow: hidden; }
+.pv-zip-preview-bar { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; font-size: 12px; color: #cbd5e1; background: #161b22; border-bottom: 1px solid rgba(255, 255, 255, .07); }
+.pv-zip-preview-body { flex: 1; min-height: 0; padding: 10px; display: flex; }
+.pv-zip-preview-body .pv-root { flex: 1; }
+
+/* ---------- EPUB ---------- */
+.pv-epub { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.pv-epub-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.pv-epub-bar button { border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .05); color: #dbe3ef; border-radius: 8px; padding: 7px 16px; font-size: 13px; cursor: pointer; }
+.pv-epub-bar button:hover { background: rgba(255, 255, 255, .1); }
+.pv-epub-pos { font-size: 12px; color: #8892a6; }
+.pv-epub-view { flex: 1; min-height: 420px; background: #fff; border-radius: 12px; overflow: hidden; }
+
+/* ---------- 回退 / 错误 ---------- */
+.pv-fallback { flex: 1; min-height: 220px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 34px 20px; border-radius: 14px; background: rgba(255, 255, 255, .04); border: 1px dashed rgba(255, 255, 255, .14); }
+.pv-fallback-icon { width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; font-size: 26px; font-weight: 700; color: #fca5a5; background: rgba(248, 113, 113, .12); }
+.pv-fallback h3 { margin: 0; font-size: 16px; color: #f1f5f9; }
+.pv-fallback p { margin: 0; font-size: 13px; color: #94a3b8; max-width: 460px; line-height: 1.7; word-break: break-word; }
+.pv-btn { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; padding: 8px 18px; border-radius: 10px; background: linear-gradient(135deg, #7c5cff, #22d3ee); color: #fff; font-size: 13px; font-weight: 600; text-decoration: none; border: 0; cursor: pointer; }
+.pv-btn:hover { filter: brightness(1.1); }
+
+@media (max-width: 640px) {
+  .pv-doc-scroll { padding: 10px 8px; }
+  .pv-doc { padding: 22px 18px; font-size: 14px; border-radius: 8px; }
+  .pv-ppt { padding: 10px; gap: 14px; }
+  .pv-pdf { min-height: 380px; }
+}

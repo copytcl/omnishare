@@ -1,0 +1,176 @@
+/* 公开分享落地页 / 密码页 / 状态页样式（独立于 SPA，自适应深浅色） */
+:root {
+  --bg: #070a12;
+  --ink: #e9eef7;
+  --muted: #93a0b5;
+  --line: rgba(255, 255, 255, .09);
+  --card: linear-gradient(180deg, rgba(255, 255, 255, .065), rgba(255, 255, 255, .028));
+  --well: #0a0e18;
+  --ghost-border: rgba(255, 255, 255, .16);
+  --ghost-bg: rgba(255, 255, 255, .05);
+  --hint: #6f7a8e;
+  --chip-bg: rgba(255, 255, 255, .06);
+  --chip-line: rgba(255, 255, 255, .1);
+  --chip-ink: #cbd5e1;
+  --input-bg: rgba(255, 255, 255, .05);
+  --shadow: 0 30px 80px rgba(0, 0, 0, .45);
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #eef2f9;
+    --ink: #0f172a;
+    --muted: #5b6678;
+    --line: rgba(15, 23, 42, .09);
+    --card: linear-gradient(180deg, rgba(255, 255, 255, .88), rgba(255, 255, 255, .72));
+    --ghost-border: rgba(15, 23, 42, .14);
+    --ghost-bg: rgba(255, 255, 255, .7);
+    --hint: #7b8698;
+    --chip-bg: rgba(15, 23, 42, .045);
+    --chip-line: rgba(15, 23, 42, .1);
+    --chip-ink: #475569;
+    --input-bg: rgba(255, 255, 255, .9);
+    --shadow: 0 30px 80px rgba(30, 41, 59, .14);
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+.share-body {
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  position: relative;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.share-bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.share-bg .orb { position: absolute; border-radius: 50%; filter: blur(110px); opacity: .5; }
+.share-bg .a { width: 520px; height: 520px; top: -190px; left: -130px; background: radial-gradient(circle, #7c5cff, transparent 68%); }
+.share-bg .b { width: 480px; height: 480px; bottom: -180px; right: -120px; background: radial-gradient(circle, #22d3ee, transparent 68%); opacity: .38; }
+.share-bg .c { width: 360px; height: 360px; top: 38%; left: 55%; background: radial-gradient(circle, #34d399, transparent 70%); opacity: .22; }
+@media (prefers-color-scheme: light) { .share-bg .orb { opacity: .28; filter: blur(120px); } }
+
+.share-top, .share-wrap, .share-center, .share-footer { position: relative; z-index: 1; }
+.share-top { width: 100%; max-width: 1080px; margin: 0 auto; padding: 20px 24px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.share-brand { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font-weight: 700; font-size: 16px; letter-spacing: .2px; }
+.share-logo { width: 32px; height: 32px; display: inline-flex; }
+.share-logo svg { width: 100%; height: 100%; filter: drop-shadow(0 4px 14px rgba(124, 92, 255, .4)); }
+.share-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--chip-bg); }
+.share-pill .ico { width: 14px; height: 14px; }
+
+.share-wrap { width: 100%; max-width: 1080px; margin: 0 auto; padding: 8px 24px 36px; flex: 1; }
+.share-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: 28px;
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+.share-head { display: flex; align-items: flex-start; gap: 18px; margin-bottom: 22px; }
+.file-avatar {
+  flex: none; width: 68px; height: 68px; border-radius: 19px; color: #fff;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  background: linear-gradient(140deg, #64748b, #334155);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .28);
+}
+.file-avatar .ico { width: 28px; height: 28px; }
+.file-avatar span { font-size: 9.5px; font-weight: 700; letter-spacing: .6px; opacity: .92; }
+.avatar-image { background: linear-gradient(140deg, #f472b6, #fb923c); }
+.avatar-video { background: linear-gradient(140deg, #8b5cf6, #ec4899); }
+.avatar-audio { background: linear-gradient(140deg, #f59e0b, #ef4444); }
+.avatar-pdf { background: linear-gradient(140deg, #ef4444, #b91c1c); }
+.avatar-doc { background: linear-gradient(140deg, #3b82f6, #1d4ed8); }
+.avatar-sheet { background: linear-gradient(140deg, #10b981, #047857); }
+.avatar-ppt { background: linear-gradient(140deg, #f97316, #c2410c); }
+.avatar-archive { background: linear-gradient(140deg, #a78bfa, #6d28d9); }
+.avatar-book { background: linear-gradient(140deg, #14b8a6, #0f766e); }
+.avatar-code { background: linear-gradient(140deg, #06b6d4, #0369a1); }
+.avatar-file { background: linear-gradient(140deg, #64748b, #334155); }
+
+.share-title { min-width: 0; flex: 1; }
+.share-title h1 { margin: 2px 0 8px; font-size: clamp(18px, 2.4vw, 24px); line-height: 1.35; word-break: break-all; font-weight: 700; }
+.share-title p { margin: 0 0 10px; color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.share-title p strong { color: var(--ink); font-weight: 600; }
+.share-title .dot { opacity: .45; margin: 0 3px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--chip-ink); background: var(--chip-bg); border: 1px solid var(--chip-line); padding: 4px 10px; border-radius: 999px; }
+.chip .ico { width: 13px; height: 13px; }
+
+/* 预览舞台固定为深色，保证各类预览在浅色主题下也有足够对比度 */
+.share-preview-wrap { border-radius: 18px; overflow: hidden; border: 1px solid rgba(255, 255, 255, .07); background: #0a0e18; margin-bottom: 22px; }
+.share-preview { height: min(70vh, 720px); min-height: 320px; padding: 14px; display: flex; color: #e9edf5; }
+.share-preview > .pv-root { flex: 1; min-width: 0; }
+
+.share-noPreview { display: flex; align-items: center; gap: 16px; padding: 22px 24px; border-radius: 18px; border: 1px dashed var(--ghost-border); background: var(--chip-bg); margin-bottom: 22px; }
+.share-noPreview .np-icon { flex: none; width: 54px; height: 54px; border-radius: 15px; display: grid; place-items: center; background: linear-gradient(135deg, rgba(124, 92, 255, .22), rgba(34, 211, 238, .18)); color: #a5b4fc; }
+.share-noPreview .np-icon .ico { width: 28px; height: 28px; }
+.share-noPreview strong { display: block; font-size: 15px; margin-bottom: 4px; }
+.share-noPreview p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.6; }
+
+.share-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.btn-primary, .btn-ghost { font-family: inherit; }
+.btn-primary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 13px 30px; border-radius: 14px; border: 0; cursor: pointer;
+  background: linear-gradient(135deg, #7c5cff 0%, #22d3ee 100%);
+  color: #fff; font-size: 15px; font-weight: 600; text-decoration: none;
+  box-shadow: 0 12px 32px rgba(88, 92, 255, .38);
+  transition: transform .15s ease, filter .15s ease;
+}
+.btn-primary:hover { transform: translateY(-1px); filter: brightness(1.08); }
+.btn-primary .ico { width: 18px; height: 18px; }
+.btn-ghost {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  padding: 12px 20px; border-radius: 14px; cursor: pointer; font-size: 14px;
+  border: 1px solid var(--ghost-border); background: var(--ghost-bg); color: var(--ink);
+  transition: background .15s ease;
+}
+.btn-ghost:hover { background: var(--chip-bg); }
+.btn-ghost .ico { width: 16px; height: 16px; }
+.share-hint { margin: 16px 0 0; font-size: 12px; color: var(--hint); }
+.share-footer { text-align: center; color: var(--hint); font-size: 12px; padding: 18px 24px 28px; }
+.share-footer strong { color: var(--muted); font-weight: 600; }
+
+/* 居中卡片（状态页 / 密码页） */
+.share-center { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px 24px 30px; }
+.status-card { max-width: 460px; width: 100%; text-align: center; padding: 46px 36px; display: flex; flex-direction: column; align-items: center; }
+.status-icon { width: 74px; height: 74px; border-radius: 50%; display: grid; place-items: center; background: rgba(124, 92, 255, .14); color: #a5b4fc; margin-bottom: 16px; }
+.status-icon .ico { width: 34px; height: 34px; }
+.status-card h1 { margin: 0 0 10px; font-size: 22px; }
+.status-card p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.75; }
+.status-code { margin-top: 14px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--hint); letter-spacing: .5px; }
+
+.pw-card { max-width: 460px; width: 100%; padding: 32px 32px 30px; }
+.pw-file { display: flex; align-items: center; gap: 14px; padding: 14px; border-radius: 16px; background: var(--chip-bg); border: 1px solid var(--line); margin-bottom: 24px; }
+.pw-lock { flex: none; width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, #7c5cff, #22d3ee); }
+.pw-lock .ico { width: 24px; height: 24px; }
+.pw-name { font-weight: 600; font-size: 14px; word-break: break-all; line-height: 1.4; }
+.pw-meta { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.pw-card h1 { margin: 0 0 6px; font-size: 21px; }
+.pw-tip { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
+.pw-error { background: rgba(248, 113, 113, .12); color: #fca5a5; border: 1px solid rgba(248, 113, 113, .26); padding: 10px 13px; border-radius: 11px; font-size: 13px; margin-bottom: 14px; }
+.pw-form { display: flex; flex-direction: column; gap: 12px; }
+.pw-input { width: 100%; padding: 13px 16px; border-radius: 12px; border: 1px solid var(--ghost-border); background: var(--input-bg); color: var(--ink); font-size: 15px; outline: none; font-family: inherit; transition: border-color .15s, box-shadow .15s; }
+.pw-input:focus { border-color: #22d3ee; box-shadow: 0 0 0 3px rgba(34, 211, 238, .16); }
+.pw-form .btn-primary { width: 100%; }
+
+@media (max-width: 640px) {
+  .share-top { padding: 16px 16px; }
+  .share-wrap { padding: 4px 14px 26px; }
+  .share-center { padding: 10px 14px 24px; }
+  .share-card { padding: 20px 16px; border-radius: 20px; }
+  .share-head { gap: 13px; margin-bottom: 16px; }
+  .file-avatar { width: 56px; height: 56px; border-radius: 16px; }
+  .file-avatar .ico { width: 24px; height: 24px; }
+  .share-preview { height: 56vh; min-height: 250px; padding: 8px; }
+  .share-actions .btn-primary { flex: 1; padding: 13px 18px; }
+  .pw-card { padding: 24px 18px; }
+  .status-card { padding: 36px 22px; }
+  .share-brand { font-size: 15px; }
+}

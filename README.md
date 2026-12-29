@@ -1,0 +1,454 @@
+# OmniShare · 全能文件分享站
+
+> 上传文件 → 生成分享链接 → 在线预览 → 下载。
+> 这是对 [KJGX66F/prisma-fileshare](https://github.com/KJGX66F/prisma-fileshare) 的**更全面复刻版**：保留它全部核心体验（拖拽上传、`/f/:id` 分享落地页、`?dl=1` 直链、分享密码、浏览器端 15+ 格式在线预览），并扩展了**多用户与配额、分块断点续传、可管理的多条分享链接（密码 / 到期 / 下载上限 / 停用）、回收站、收藏、API 令牌与开放 v1 API、管理后台、审计日志与统计**，一条命令即可自托管。
+
+- 技术栈：**Node.js 22+（内置 `node:sqlite`，零原生依赖）+ Express 5 + 本地磁盘存储 + 无构建步骤的原生 JS 单页应用**
+- 所有第三方预览库都从本机 `node_modules` 白名单分发（`/vendor/*`），**不依赖任何外部 CDN**
+- 数据 100% 在自己的服务器上：`data/omnishare.db` + `data/files/`
+
+---
+
+## 目录
+
+- [功能特性](#功能特性)
+- [与 prisma-fileshare 的对比](#与-prisma-fileshare-的对比)
+- [界面截图](#界面截图)
+- [快速开始](#快速开始)
+- [Docker 部署](#docker-部署)
+- [环境变量](#环境变量)
+- [使用说明](#使用说明)
+- [开放 API（v1）](#开放-apiv1)
+- [HTTP API 一览](#http-api-一览)
+- [项目结构](#项目结构)
+- [测试](#测试)
+- [安全与备份](#安全与备份)
+- [已知限制与路线图](#已知限制与路线图)
+- [License](#license)
+
+---
+
+## 功能特性
+
+**文件与上传**
+
+- 拖拽到页面任意位置上传，或点击「上传文件」；多文件队列、实时进度 / 速度 / 剩余时间
+- **分块上传 + 断点续传**：默认 4 MB 分块、浏览器端 3 块并发；支持暂停 / 继续 / 取消 / 重试
+- **关闭或刷新页面后续传**：重新打开后上传任务会留在队列里，点击「选择文件继续」并选中原文件即可从已完成的分块继续（服务端按分块落盘，已收到的块不会重传）
+- 单文件默认上限 2 GB（管理后台可调 1 MB–100 GB）；上传大小校验、配额校验、SHA-256 落库
+- 下载支持 HTTP `Range`（拖动进度条 / 断点下载）、`HEAD`、RFC 5987 中文文件名、按类型设置安全响应头（HTML/SVG 等走 `Content-Security-Policy: sandbox`）
+
+**文件管理**
+
+- 网格 / 列表两种视图；按类型筛选、按上传时间 / 更新时间 / 名称 / 大小 / 下载次数排序，升降序切换
+- 全文搜索文件名、分页；批量选择后**打包成 ZIP 下载**（流式生成，不占内存）、批量收藏、批量移入回收站、批量恢复 / 彻底删除
+- 「我的收藏」视图（星标）
+- **回收站**：软删除、可恢复；超过保留天数（默认 30 天，可调）自动清理；可一键清空
+- 重命名；卡片展示文件大小、类型、上传时间、下载次数与分享条数
+
+**分享链接**
+
+- 一键复制分享链接（`/f/<10位token>`）与直链（`?dl=1` 打开即下载），二次点击会复用已有的有效链接
+- **一个文件可以有多条分享链接**，每条独立配置：访问密码（可随机生成、可点眼睛查看原文）、有效期（1 / 7 / 30 天或自定义天数）、最多下载次数、备注、停用 / 启用、删除
+- 分享状态自动判定：`有效 / 已过期 / 已停用 / 次数用完`；过期、停用、用完都会返回友好的状态页（410）
+- 带密码的分享页：未解锁返回 401 密码页 → 提交后写入 7 天有效的解锁 Cookie（HMAC 签名，按分享 ID 绑定）
+- 分享二维码（本地生成 SVG，不依赖外网）
+- 「分享链接」管理视图：集中查看全部分享、访问 / 下载次数、到期时间、复制、打开、停用、删除
+
+**在线预览（15+ 格式，全部在浏览器本地完成）**
+
+| 类型 | 说明 |
+| --- | --- |
+| 图片 | JPG / PNG / GIF / WebP / SVG / BMP 等（> 15 MB 不生成缩略图） |
+| HEIC / TIFF | 浏览器原生不支持时用 `heic2any` / `UTIF.js` 解码 |
+| 视频 / 音频 | HTML5 播放器，支持 Range 拖动 |
+| PDF | 浏览器内置 PDF 阅读器 |
+| Word (.docx) | `mammoth.js` 转 HTML |
+| Excel (.xlsx/.xls) / CSV | `xlsx` 解析为表格，多工作表切换 |
+| PPT (.pptx) | 自研渲染（JSZip + DOMParser）：文字、图片、表格，最多 80 页 |
+| Markdown | `marked` + `DOMPurify` 清洗后渲染 |
+| JSON | 语法高亮 + 可折叠树形视图 |
+| 代码 / 文本 | `highlight.js` 高亮（450 KB 以下），文本预览上限 3 MB |
+| ZIP | 列出压缩包目录，并可在弹窗中预览包内文件 |
+| EPUB | `epubjs` 阅读器（目录、翻页） |
+
+**多用户与权限**
+
+- 首次访问引导初始化管理员；支持 **开放注册 + 邀请码**（管理后台开关）
+- 每个用户独立空间；管理员可设置每用户存储配额（0 = 不限制，留空 = 跟随站点默认配额）
+- 登录失败限流、注册限流、分享密码尝试限流；修改密码后其它设备会话全部失效；管理员可停用 / 删除账号
+
+**管理后台**
+
+- 用户管理：新建 / 编辑 / 重置密码 / 调整角色与配额 / 停用 / 删除（删除会一并清理其文件与存储）
+- 站点设置：站点名称、开放注册、邀请码、单文件上限、默认配额、回收站保留天数、上传分块大小（改完立即生效，无需重启）
+- 数据概览：用户数、文件数、存储用量、下载次数、有效分享、磁盘可用空间、用户空间占用、下载排行、最近操作
+- 审计日志：登录、注册、上传、删除、分享、管理操作等全量记录，分页查看（含 IP）
+
+**开发者与自动化**
+
+- **API 令牌**：在设置页生成 `os_` 开头的令牌（只在创建时显示一次），用 `Authorization: Bearer` 调用 `/api/v1/*`
+- 一条 `curl` 命令即可上传并顺手生成分享链接；`/api/v1` 的权限与令牌所属账号一致
+
+**体验**
+
+- 深色 / 浅色 / 跟随系统三套主题，响应式布局（手机端抽屉侧栏 + 双列卡片）
+- 中文本地化界面、Toast 提示、「更多」上下文菜单、确认弹窗、拖拽遮罩、空状态引导
+
+---
+
+## 与 prisma-fileshare 的对比
+
+| 能力 | prisma-fileshare | OmniShare |
+| --- | --- | --- |
+| 拖拽上传 → 分享链接 → 预览 → 下载 | ✅ | ✅ |
+| 分享落地页 `/f/:id`、直链 `?dl=1` | ✅ | ✅ |
+| 单文件分享密码（可查看原文） | ✅ | ✅（每条链接独立） |
+| 浏览器端 15+ 格式预览（含 HEIC/TIFF/EPUB/Office/ZIP） | ✅ | ✅ |
+| 单文件上限 1 GB | ✅ | ✅ 默认 2 GB，可调 |
+| 存储后端 | S3 + Postgres + Prisma | 本地磁盘 + 内置 SQLite（零原生依赖，单目录备份） |
+| 站点访问密码 | ✅ | 多用户账号体系 + 开放注册 / 邀请码 |
+| **一个文件多条分享链接**（各自密码 / 有效期 / 下载上限 / 停用 / 备注） | ❌ 单文件一条 | ✅ |
+| **分块上传 + 断点续传**（暂停 / 刷新后继续） | ❌ | ✅ |
+| **回收站**（软删除 / 恢复 / 自动清理） | ❌ | ✅ |
+| **收藏、重命名、筛选 / 搜索 / 排序 / 分页** | ❌ | ✅ |
+| **多用户、角色与存储配额** | ❌ | ✅ |
+| **管理后台（用户 / 站点设置 / 概览 / 审计日志）** | ❌ | ✅ |
+| **统计（存储分布、下载趋势、下载排行）** | ❌ | ✅ |
+| **API 令牌 + 开放 v1 API（curl 上传）** | ❌ | ✅ |
+| **批量 ZIP 打包下载** | ❌ | ✅ |
+| **分享二维码、直链一键复制** | ❌ | ✅ |
+| 部署 | Bun + 外部 S3/Postgres | `npm start` 或 `docker compose up`，一个目录即全部 |
+
+---
+
+## 界面截图
+
+| | |
+| --- | --- |
+| ![文件列表](screenshots/02-files.png) 文件视图：统计卡片、存储分布、上传队列、网格卡片 | ![列表视图](screenshots/03-files-list.png) 列表视图：筛选、排序、批量操作 |
+| ![图片预览](screenshots/04-preview-image.png) 在线预览：图片 | ![Markdown 预览](screenshots/05-preview-markdown.png) 在线预览：Markdown |
+| ![分享管理弹窗](screenshots/07-share-modal.png) 分享弹窗：多条链接、密码 / 有效期 / 次数 / 停用 | ![分享链接视图](screenshots/08-shares.png) 分享链接集中管理 |
+| ![分享密码页](screenshots/15-share-password.png) 公开分享页：密码验证 | ![分享落地页](screenshots/16-share-page.png) 公开分享页：在线预览 + 下载 |
+| ![断点续传：暂停](screenshots/17-upload-paused.png) 分块上传暂停（已传 50%，服务端已保存 6/12 块） | ![断点续传：刷新后继续](screenshots/18-upload-resume-prompt.png) 刷新页面后选择原文件继续 |
+| ![管理后台概览](screenshots/13-admin-overview.png) 管理后台：数据概览 | ![审计日志](screenshots/14-admin-audit.png) 管理后台：审计日志 |
+| ![用户管理](screenshots/11-admin-users.png) 管理后台：用户与配额 | ![站点设置](screenshots/12-admin-settings.png) 管理后台：站点设置 |
+| ![设置页](screenshots/09-settings.png) 个人设置：资料 / 密码 / 主题 / API 令牌 | ![浅色主题](screenshots/10-light-theme.png) 浅色主题 |
+| ![初始化](screenshots/01-setup.png) 首次启动：初始化管理员 | ![移动端](screenshots/19-mobile-files.png) 移动端适配 |
+
+> 其余截图见 [`screenshots/`](screenshots/)：JSON / 代码预览、上传续传提示、移动端侧栏等。所有截图均由 Playwright 对真实运行的实例拍摄。
+
+---
+
+## 快速开始
+
+**环境要求**：Node.js ≥ 22.5（使用内置 `node:sqlite`，不需要编译任何原生模块；启动时的 `ExperimentalWarning` 属于正常提示）
+
+```bash
+# 1. 安装依赖
+npm install
+
+# 2. （可选）配置环境变量
+cp .env.example .env
+
+# 3. 启动
+npm start
+# 打开 http://localhost:3000 → 按引导创建管理员账号
+```
+
+想要一份现成的演示数据（1 个管理员 + 演示用户 + 5 个文件 + 4 条不同配置的分享链接）：
+
+```bash
+npm run seed     # 之后再 npm start
+# 演示用户：demo / demo1234    管理员：admin / admin123
+```
+
+常用命令：
+
+```bash
+npm start        # 启动服务
+npm run dev      # 开发模式（node --watch，改代码自动重启）
+npm test         # 运行 API 冒烟测试（14 个用例，使用临时数据目录）
+npm run seed     # 生成演示数据（幂等：已存在则跳过）
+```
+
+---
+
+## Docker 部署
+
+```bash
+# 方式一：docker compose（推荐）
+docker compose up -d --build
+# 数据持久化在 ./data（容器内 /data）
+
+# 方式二：docker run
+docker build -t omnishare:1.0.0 .
+docker run -d --name omnishare --restart unless-stopped \
+  -p 3000:3000 -v "$(pwd)/data:/data" omnishare:1.0.0
+```
+
+- 镜像基于 `node:22-alpine`，以非 root 用户 `node` 运行，内置 `HEALTHCHECK`（`/api/health`）
+- 首次启动后打开 `http://服务器IP:3000` 初始化管理员
+- 放在 Nginx / Caddy / Cloudflare 后面时：设置 `TRUST_PROXY=1`，HTTPS 访问时再设置 `COOKIE_SECURE=1`
+
+Nginx 反向代理示例（注意关闭上传缓冲，否则大文件分块会被缓存到临时文件）：
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_request_buffering off;
+    proxy_read_timeout 3600s;
+    client_max_body_size 0;
+}
+```
+
+---
+
+## 环境变量
+
+可以在 `.env` 中配置（已存在的系统环境变量优先），或直接通过 `docker compose` 的 `environment` 传入。
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PORT` | `3000` | 监听端口 |
+| `HOST` | `0.0.0.0` | 监听地址 |
+| `DATA_DIR` | `./data` | 数据目录：`omnishare.db` 数据库、`secret.key` 密钥、`files/` 文件本体、`tmp/` 上传临时分块 |
+| `MAX_UPLOAD_MB` | `2048` | 单文件大小上限（MB），仅首次启动时写入默认设置，之后可在管理后台修改 |
+| `DEFAULT_QUOTA_MB` | `10240` | 新用户默认配额（MB），`0` 表示不限制；之后可在管理后台修改 |
+| `CHUNK_SIZE_MB` | `4` | 分块大小（MB），影响之后新开始的上传任务 |
+| `TRUST_PROXY` | `0` | 设为 `1` 时信任反向代理头（真实 IP、HTTPS 判断） |
+| `COOKIE_SECURE` | `0` | 设为 `1` 时 Cookie 仅通过 HTTPS 发送 |
+
+**运行期设置（管理后台 → 站点设置，存入数据库、立即生效）**：站点名称、开放注册、邀请码、单文件上限（1 MB–100 GB）、新用户默认配额（0–100 TB）、回收站保留天数（1–3650）、上传分块大小（256 KB–64 MB）。
+
+---
+
+## 使用说明
+
+### 首次使用
+
+打开站点会进入初始化页，创建第一个管理员账号（用户名 2–24 位，支持中文 / 字母 / 数字）；初始化完成后即可登录。此后可在管理后台开启注册（可选邀请码）或直接创建用户。
+
+### 上传与断点续传
+
+1. 拖拽文件到页面，或点击右上角「上传文件」。大文件自动按分块上传（默认 4 MB / 块，最多 3 块并发）。
+2. 上传中可**暂停 / 继续 / 取消**；失败可重试。
+3. 如果在传输中**关闭或刷新了页面**：重新打开后，已经上传到服务器的分块会保留在任务队列中（显示「已完成 x/y 块」）。点击「选择文件继续」，选中**同一个原文件**（会校验文件大小），即可只补传剩余分块并完成合并。
+4. 服务端对分块采用「临时文件 + 校验长度后原子改名」的方式落盘，中断的半块不会被计入；24 小时未活动的未完成上传会被自动清理。
+
+### 在线预览
+
+在文件卡片上点击「预览」或「预览」按钮。预览全部在浏览器完成：服务端只以 `raw` 内联模式提供文件流（图片 / 视频 / 音频 / PDF 可拖动进度条）。JSON 可切换树形与源码；ZIP 可浏览包内目录并继续预览其中的文件；PPTX 最多渲染 80 页、文本高亮上限 450 KB、文本预览超过 3 MB 会截断并提示下载。
+
+### 分享文件
+
+- **快速分享**：文件卡片上的「分享」按钮，或卡片「⋯」菜单里的「复制分享链接 / 复制直链（打开即下载）」。首次会创建一条永久有效、无密码的链接；再次点击复用已有的有效链接。
+- **精细管理**：文件卡片 →「分享」（弹窗）可为该文件创建**多条**链接，每条独立设置：
+  - 访问密码（可留空；点骰子生成随机 8 位密码；创建后可「查看密码」）
+  - 有效期（永久 / 1 天 / 7 天 / 30 天 / 自定义天数 1–3650）
+  - 最多下载次数（留空不限）
+  - 备注（最多 100 字）
+  - 之后可「复制 / 直链 / 二维码 / 查看密码 / 停用启用 / 删除」
+- 分享页地址为 `/f/<10位token>`，加 `?dl=1` 直接下载；「分享链接」视图可管理自己的全部分享。
+
+### 回收站
+
+删除文件先进入回收站（不占回收站之外的额外空间），可按保留天数自动清理，也可手动恢复、彻底删除或清空。彻底删除 / 清空 / 自动清理会同时删除磁盘上的文件本体。
+
+### API 令牌
+
+「设置 → API 令牌」输入名称生成 `os_` 开头的令牌。令牌**只在创建时完整显示一次**，服务端仅存 SHA-256 哈希。令牌权限与所属账号完全一致，可随时删除。
+
+```bash
+# 上传文件并顺手生成一条永久分享链接
+curl -T ./report.zip \
+  -H "Authorization: Bearer os_xxx" \
+  "http://localhost:3000/api/v1/upload?name=report.zip&share=1"
+
+# 列出文件
+curl -H "Authorization: Bearer os_xxx" "http://localhost:3000/api/v1/files?q=report"
+```
+
+---
+
+## 开放 API（v1）
+
+除 `/api/v1/upload` 为原始二进制请求体外，其余均为 JSON；认证方式为 `Authorization: Bearer <令牌>`（也可带登录 Cookie）。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/v1/me` | 当前用户、站点名称与限制（单文件上限、默认配额、分块大小） |
+| GET | `/api/v1/files?q=&limit=` | 我的文件列表（`limit` 1–100，默认 50） |
+| POST | `/api/v1/upload?name=<文件名>&share=1` | **流式上传单个文件**：请求体为文件原始字节，必须带 `Content-Length`；`share=1` 时同时生成一条永久分享链接，返回 `{ file, share? }` |
+| POST | `/api/v1/files/:id/share` | 为已有文件创建一条永久分享链接 |
+| DELETE | `/api/v1/files/:id` | 把文件移入回收站 |
+| GET | `/api/v1/files/:id/raw` | 预览 / 内联读取（支持 Range） |
+| GET | `/api/v1/files/:id/download` | 下载（计数 + 记录下载日志） |
+
+错误统一返回 `{ "error": "说明" }` 与对应 HTTP 状态码（400 / 401 / 403 / 404 / 410 / 413 / 429）。
+
+---
+
+## HTTP API 一览
+
+会话类接口使用 `os_sid` HttpOnly Cookie；非安全方法会做同源校验（跨站请求返回 403），Bearer 令牌请求不受影响。
+
+**认证 `/api/auth`**
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/me` | 当前用户 + 站点信息（未初始化时 `setupRequired: true`） |
+| POST | `/setup` | 首次初始化管理员（仅当没有任何用户） |
+| POST | `/login` / `/logout` | 登录（限流 10 次 / 10 分钟）/ 退出 |
+| POST | `/register` | 注册（需开启注册；配置了邀请码时必须正确） |
+| POST | `/password` | 修改密码（其它设备会话失效） |
+| PATCH | `/profile` | 修改显示名称 |
+
+**分块上传 `/api/uploads`**（需登录）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/` | `{name,size,mime}` → `{upload:{id,chunkSize,totalChunks,received}}`，校验单文件上限与配额 |
+| GET | `/` | 未完成的上传任务（刷新后续传用） |
+| GET | `/:id` | 单个上传任务与已收到分块 |
+| PUT | `/:id/chunks/:index` | 上传一块（`application/octet-stream`，`Content-Length` 必须等于该块期望大小） |
+| POST | `/:id/complete` | 合并分块并生成文件；缺块返回 409 `{missing:[...]}` |
+| DELETE | `/:id` | 取消上传并清理临时分块 |
+
+**文件 `/api/files`**（需登录）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/?view=files\|starred\|trash&q=&kind=&sort=created\|updated\|name\|size\|downloads&order=asc\|desc&page=&pageSize=` | 列表（`kind`: image/video/audio/doc/archive/code/other） |
+| POST | `/zip` | `{ids}` 批量打包为 ZIP 下载（流式生成，返回 `application/zip`） |
+| DELETE | `/trash` | 清空回收站 |
+| POST | `/batch` | `{action: "trash"\|"restore"\|"delete"\|"star"\|"unstar", ids}` |
+| GET | `/:id` | 文件详情 |
+| PATCH | `/:id` | `{name?, starred?}` |
+| DELETE | `/:id` | 移入回收站（软删除） |
+| POST | `/:id/restore` | 从回收站恢复 |
+| DELETE | `/:id/permanent` | 彻底删除（含磁盘文件） |
+| GET | `/:id/raw` | 内联流（支持 Range / HEAD）；`?dl=1` 作为下载计数 |
+| GET | `/:id/download` | 下载（`Content-Disposition: attachment`） |
+
+**分享 `/api`**（需登录）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET / POST | `/files/:id/shares` | 某文件的全部分享 / 新建一条分享 |
+| POST | `/files/:id/quick-link` | 复用已有有效分享或新建永久链接 → `{share, created}` |
+| GET | `/shares` | 我创建的全部分享（含文件信息） |
+| PATCH | `/shares/:id` | 更新 `password`、`expiresInDays` / `expiresAt`、`maxDownloads`、`note`、`disabled` 中任意字段 |
+| DELETE | `/shares/:id` | 删除分享链接 |
+| POST | `/shares/:id/reveal` | 查看分享密码原文（仅文件所有者） |
+
+**公开分享 `/f/:token`**：`GET /f/:token`（`?dl=1` 直接下载）、`POST /f/:token/unlock`（表单 `password`、`next`）、`GET /f/:token/download`、`GET /f/:token/raw`。
+
+**令牌 `/api/tokens`**：`GET /`、`POST / {name}`（返回一次性完整令牌）、`DELETE /:id`。
+
+**管理 `/api/admin`**（仅管理员）：`GET /users`、`POST /users`、`PATCH /users/:id`、`DELETE /users/:id`、`GET /settings`、`PUT /settings`、`GET /overview`、`GET /audit?page=`。
+
+**其他**：`GET /api/health`（免登录）、`GET /api/stats`（当前用户统计：文件数、存储、下载、分享、类型分布、14 天趋势）。
+
+---
+
+## 项目结构
+
+```
+omnishare/
+├── server/
+│   ├── index.js            # 应用组装：安全头、静态资源、/vendor 白名单、路由挂载、错误处理、维护任务
+│   ├── config.js           # 环境变量 / .env 解析、目录与密钥
+│   ├── db.js               # node:sqlite 表结构、设置、配额、审计
+│   ├── auth.js             # 会话、限流、CSRF、分享解锁 Cookie、API 令牌
+│   ├── storage.js          # 存储键、流式响应（Range / HEAD / CSP sandbox）
+│   ├── media.js            # 扩展名 → 预览类型 / 文件大类 / MIME
+│   ├── serialize.js        # 输出结构（文件、分享状态、用户）
+│   ├── pages.js            # 服务端渲染的公开分享页 / 密码页 / 状态页
+│   ├── maintenance.js      # 过期回收站清理
+│   └── routes/             # auth / uploads / files / shares / public / admin / stats / tokens
+├── public/
+│   ├── index.html          # SPA 外壳
+│   └── assets/
+│       ├── app.js          # 单页应用（登录、文件、上传队列、预览弹窗、分享、设置、管理后台）
+│       ├── app.css         # 设计系统（深 / 浅主题、响应式）
+│       ├── preview.js/.css # 15+ 格式浏览器端预览（window.OmniPreview）
+│       ├── share.js/.css   # 公开分享页脚本与样式
+│       └── favicon.svg
+├── scripts/seed-demo.js    # 生成演示数据（含迷你 PNG 生成器）
+├── test/smoke.test.js      # node:test 冒烟测试（真实启动服务，14 个用例）
+├── screenshots/            # Playwright 实拍界面截图
+├── Dockerfile / docker-compose.yml / .dockerignore
+├── .env.example / .gitignore
+├── package.json
+└── LICENSE (MIT)
+```
+
+数据目录（默认 `./data`，Docker 中为 `/data`）：
+
+```
+data/
+├── omnishare.db      # SQLite（WAL 模式）：用户、会话、文件、分享、上传任务、下载日志、审计、令牌、设置
+├── secret.key        # 服务器密钥（AES-256-GCM 加密存储分享密码原文），务必和数据库一起备份
+├── files/ab/<id>     # 文件本体（按 id 前两位分目录）
+└── tmp/<uploadId>/   # 上传中的分块临时目录
+```
+
+---
+
+## 测试
+
+```bash
+npm test
+```
+
+`test/smoke.test.js` 使用 Node 内置测试运行器，在**临时数据目录**启动一个真实服务实例（256 KB 分块），覆盖 14 组用例：
+
+1. 健康检查与初始化状态
+2. 初始化管理员（以及禁止重复初始化）
+3. 分块上传（乱序上传、断点信息、缺块 409、幂等重传、合并后 SHA-256 校验）
+4. Range 请求、下载计数与直链
+5. 快速分享链接（复用逻辑）与公开分享页
+6. 带密码 / 有效期 / 下载上限的分享（401 密码页 → 解锁 Cookie → 下载 1 次后 410 → 提高上限 → 停用 / 启用 → 删除）
+7. 文件列表、筛选、收藏、中文搜索、重命名、统计
+8. 回收站：软删除、恢复、批量 ZIP、批量操作、彻底删除、清空
+9. 普通用户、配额限制（413）、权限隔离（403 / 404）
+10. 站点设置、开放注册与邀请码
+11. 修改密码（其它会话失效）、资料、停用 / 启用账号
+12. API 令牌与 `/api/v1`（流式上传、分享、下载、越权 404、吊销 401）
+13. 页面与静态资源（SPA、预览库、路径穿越防护、404 JSON）
+14. 退出登录后会话失效
+
+此外，界面部分用 Playwright（Chromium）对真实实例做过端到端验证并拍摄了 `screenshots/` 中的全部截图，覆盖：初始化 → 登录 → 分块上传（600 KB / 3 MB / 12 块）→ 暂停（服务端已保存 6/12 块）→ 继续 → 刷新页面后选择原文件续传 → 图片 / Markdown / JSON 预览 → 创建带密码分享 → 密码页解锁 → 分享页渲染 → 回收站恢复 → 管理员新建用户 → 普通用户登录 → 移动端布局 → 浅色主题切换。
+
+---
+
+## 安全与备份
+
+- 密码使用 `scrypt` 加盐哈希；会话 Cookie 为 `HttpOnly` + `SameSite=Lax`（HTTPS 下可加 `Secure`）；登录 / 注册 / 分享密码尝试均有速率限制
+- 非安全方法做同源校验（Origin / Sec-Fetch-Site），防止跨站请求伪造；Bearer 令牌请求独立鉴权
+- 所有文件按属主校验（他人文件一律 404，不泄露是否存在）；管理员接口二次校验角色
+- 上传文件名清洗（去除路径分隔符与控制字符）；存储键限定为 `[a-z0-9]{1,4}/[a-z0-9]{6,40}`，防止路径穿越；`/vendor/*` 为固定白名单
+- HTML / SVG / XML 等可能执行脚本的内容以内联方式返回时附带 `Content-Security-Policy: sandbox; default-src 'none'`；Markdown 等预览 HTML 经 `DOMPurify` 清洗；预览库只从本机 `/vendor/*` 白名单加载
+- **备份**：停止服务后直接备份整个 `DATA_DIR`（或热备 `omnishare.db*` + `secret.key` + `files/`）。`secret.key` 丢失后，已有分享密码原文将无法查看（不影响校验与下载）
+- 反向代理部署请启用 HTTPS 并设置 `TRUST_PROXY=1`、`COOKIE_SECURE=1`
+
+---
+
+## 已知限制与路线图
+
+- 存储仅支持本地磁盘（单机）；如需对象存储可替换 `server/storage.js`
+- 数据库为单个 SQLite 文件（适合个人 / 小团队）；不支持多实例水平扩展
+- `/api/v1/upload` 为单请求流式上传，不支持分块续传（浏览器端上传才支持分块 + 断点续传）
+- 大文档（> 50 MB）在分享页不会自动预览（仍可下载）；PPTX 最多渲染 80 页
+- 暂无邮件通知、团队空间、WebDAV；欢迎按 `server/routes` + `public/assets/app.js` 的模块化结构继续扩展
+
+---
+
+## License
+
+[MIT](LICENSE) © 2026 OmniShare

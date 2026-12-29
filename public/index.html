@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <title>OmniShare · 全能文件分享站</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/preview.css">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <div class="bg-orbs" aria-hidden="true"><span class="orb a"></span><span class="orb b"></span><span class="orb c"></span></div>
+
+  <!-- ============ 认证页：初始化 / 登录 / 注册 ============ -->
+  <section id="auth-screen" class="auth-screen" hidden>
+    <div class="auth-panel">
+      <div class="auth-brand">
+        <span class="brand-logo" id="auth-logo"></span>
+        <div>
+          <h1 id="auth-site-name">OmniShare</h1>
+          <p class="auth-tagline">更全面的文件分享站</p>
+        </div>
+      </div>
+      <div class="auth-hero">
+        <h2>上传一次，<br><span class="grad-text">随时分享。</span></h2>
+        <p class="auth-lead">多用户空间、断点续传、15+ 格式在线预览、可管理的分享链接，全部装进一个可以自己部署的小站。</p>
+        <ul class="auth-features" id="auth-features"></ul>
+      </div>
+      <div class="auth-foot">自托管 · 文件与数据完全掌握在自己手里</div>
+    </div>
+    <div class="auth-side">
+      <div class="auth-card" id="auth-card"></div>
+      <p class="auth-copy">© <span id="auth-year"></span> OmniShare · 自托管文件分享</p>
+    </div>
+  </section>
+
+  <!-- ============ 主应用外壳 ============ -->
+  <div id="app-shell" class="app-shell" hidden>
+    <aside id="sidebar" class="sidebar">
+      <div class="side-brand">
+        <span class="brand-logo" id="side-logo"></span>
+        <span class="side-site-name" id="side-site-name">OmniShare</span>
+        <button class="icon-btn mobile-only" id="side-close" type="button" aria-label="关闭菜单"></button>
+      </div>
+      <nav class="side-nav" id="side-nav"></nav>
+      <div class="side-bottom">
+        <div class="quota-card" id="quota-card"></div>
+        <div class="user-card" id="user-card"></div>
+      </div>
+    </aside>
+    <div class="sidebar-mask" id="sidebar-mask" hidden></div>
+    <div class="main-col">
+      <header class="topbar">
+        <button class="icon-btn mobile-only" id="menu-btn" type="button" aria-label="打开菜单"></button>
+        <div class="topbar-title">
+          <h1 id="view-title">全部文件</h1>
+          <p id="view-sub"></p>
+        </div>
+        <div class="topbar-actions">
+          <div class="search-box" id="search-box">
+            <span class="search-ico" id="search-ico"></span>
+            <input id="search-input" type="search" placeholder="搜索文件…" autocomplete="off" spellcheck="false">
+          </div>
+          <button class="icon-btn" id="theme-btn" type="button" title="切换主题"></button>
+          <button class="btn btn-primary" id="upload-btn" type="button"></button>
+        </div>
+      </header>
+      <main id="view" class="view"></main>
+    </div>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+  <div id="drop-overlay" class="drop-overlay" hidden>
+    <div class="drop-box">
+      <div class="drop-ico" id="drop-ico"></div>
+      <div class="drop-title">松开鼠标，开始上传</div>
+      <div class="drop-sub">支持多文件 · 大文件自动分块 · 断点续传</div>
+    </div>
+  </div>
+  <input type="file" id="file-input" multiple hidden>
+
+  <script src="/static/preview.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

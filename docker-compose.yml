@@ -1,0 +1,24 @@
+services:
+  omnishare:
+    build: .
+    image: omnishare:1.0.0
+    container_name: omnishare
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      HOST: "0.0.0.0"
+      DATA_DIR: "/data"
+      # 单个文件大小上限（MB）
+      MAX_UPLOAD_MB: "2048"
+      # 新用户默认配额（MB），0 表示不限制
+      DEFAULT_QUOTA_MB: "10240"
+      # 上传分块大小（MB）
+      CHUNK_SIZE_MB: "4"
+      # 在 Nginx / Caddy / Cloudflare 后面时设为 "1"
+      TRUST_PROXY: "0"
+      # 通过 HTTPS 访问时设为 "1"
+      COOKIE_SECURE: "0"
+    volumes:
+      - ./data:/data

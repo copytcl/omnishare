@@ -1,0 +1,11 @@
+node_modules
+npm-debug.log
+data
+.env
+.git
+.gitignore
+screenshots
+test/.tmp
+*.zip
+*.log
+.DS_Store

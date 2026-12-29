@@ -1,0 +1,14 @@
+// 定时维护：清理过期回收站文件
+import { db, siteLimits } from "./db.js";
+import { removeStorage } from "./storage.js";
+
+export function purgeTrash() {
+  const days = siteLimits().trashRetentionDays;
+  const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
+  const rows = db.prepare("SELECT id, storage_key, name FROM files WHERE deleted_at IS NOT NULL AND deleted_at < ?").all(cutoff);
+  for (const r of rows) {
+    removeStorage(r.storage_key);
+    db.prepare("DELETE FROM files WHERE id = ?").run(r.id);
+  }
+  return rows.length;
+}
