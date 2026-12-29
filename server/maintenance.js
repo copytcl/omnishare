@@ -10,5 +10,7 @@ export async function purgeTrash() {
     await removeStorage(r.storage_key);
     await db.prepare("DELETE FROM files WHERE id = ?").run(r.id);
   }
+  // 已删除的文件夹超过保留期后清理记录（里面的文件已随回收站流程处理）
+  await db.prepare("DELETE FROM folders WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
   return rows.length;
 }

@@ -56,8 +56,14 @@ function serializeUpload(u) {
 
 // 初始化上传：校验大小与配额，返回分块方案
 router.post("/", wrap(async (req, res) => {
-  const { name, size, mime } = req.body || {};
+  const { name, size, mime, folderId } = req.body || {};
   const cleanName = sanitizeFilename(name);
+  let targetFolder = null;
+  if (folderId) {
+    const fr = await db.prepare("SELECT id FROM folders WHERE id = ? AND owner_id = ? AND deleted_at IS NULL").get(String(folderId), req.user.id);
+    if (!fr) throw new HttpError(404, "目标文件夹不存在或已删除");
+    targetFolder = fr.id;
+  }
   const totalSize = Number(size);
   if (!Number.isInteger(totalSize) || totalSize < 1) throw new HttpError(400, "不支持空文件（0 字节）");
   const limits = await siteLimits();
@@ -75,8 +81,8 @@ router.post("/", wrap(async (req, res) => {
   const id = newId(16);
   fs.mkdirSync(uploadTmpDir(id), { recursive: true });
   const now = nowIso();
-  await db.prepare("INSERT INTO uploads (id, owner_id, name, mime, size, chunk_size, total_chunks, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(id, req.user.id, cleanName, mimeFor(cleanName, mime), totalSize, chunkSize, totalChunks, now, now);
+  await db.prepare("INSERT INTO uploads (id, owner_id, name, mime, size, chunk_size, total_chunks, created_at, updated_at, folder_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(id, req.user.id, cleanName, mimeFor(cleanName, mime), totalSize, chunkSize, totalChunks, now, now, targetFolder);
 
   res.status(201).json({ upload: serializeUpload(await db.prepare("SELECT * FROM uploads WHERE id = ?").get(id)) });
 }));
@@ -183,9 +189,15 @@ router.post("/:id/complete", wrap(async (req, res) => {
   }
   const sha256 = hash.digest("hex");
 
+  // 上传期间目标文件夹被删了的话，落到根目录
+  let folderId = upload.folder_id || null;
+  if (folderId) {
+    const fr = await db.prepare("SELECT id FROM folders WHERE id = ? AND owner_id = ? AND deleted_at IS NULL").get(folderId, req.user.id);
+    if (!fr) folderId = null;
+  }
   const now = nowIso();
-  await db.prepare("INSERT INTO files (id, owner_id, name, mime, size, storage_key, sha256, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(fileId, req.user.id, upload.name, upload.mime, upload.size, storageKey, sha256, kindOf(upload.name, upload.mime), now, now);
+  await db.prepare("INSERT INTO files (id, owner_id, name, mime, size, storage_key, sha256, kind, created_at, updated_at, folder_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(fileId, req.user.id, upload.name, upload.mime, upload.size, storageKey, sha256, kindOf(upload.name, upload.mime), now, now, folderId);
   await db.prepare("DELETE FROM uploads WHERE id = ?").run(upload.id);
   fs.rmSync(dir, { recursive: true, force: true });
   audit(req.user.id, "file.upload", `上传文件：${upload.name}（${formatBytes(upload.size)}）`, clientIp(req));

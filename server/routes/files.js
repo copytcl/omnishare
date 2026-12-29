@@ -1,13 +1,14 @@
-// 文件管理：列表、重命名、收藏、回收站、下载、批量 ZIP
+// 文件管理：列表（含文件夹）、移动、复制、重命名、收藏、回收站、下载、批量 ZIP
 import fs from "node:fs";
 import { Router } from "express";
 import archiver from "archiver";
 import { db, quotaOf, usedBytesOf, audit } from "../db.js";
 import { requireAuth } from "../auth.js";
-import { streamFile, removeStorage, openStorageStream } from "../storage.js";
-import { serializeFile } from "../serialize.js";
+import { streamFile, removeStorage, openStorageStream, saveStreamToStorage, newStorageKey } from "../storage.js";
+import { serializeFile, serializeFolder } from "../serialize.js";
 import { kindOf, mimeFor } from "../media.js";
-import { nowIso, sanitizeFilename, likePattern, clientIp, wrap, HttpError } from "../utils.js";
+import { nowIso, newId, sanitizeFilename, likePattern, clientIp, wrap, HttpError } from "../utils.js";
+import { folderSubtreeIds } from "./folders.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -23,16 +24,51 @@ router.get("/", wrap(async (req, res) => {
   const view = String(req.query.view || "files"); // files | starred | trash
   const q = String(req.query.q || "").trim().slice(0, 100);
   const kind = String(req.query.kind || "");
+  const folderParam = String(req.query.folder || "").trim();
   const sortKey = { created: "f.created_at", updated: "f.updated_at", name: "LOWER(f.name)", size: "f.size", downloads: "f.download_count" }[String(req.query.sort || "created")] || "f.created_at";
   const order = String(req.query.order || "desc").toLowerCase() === "asc" ? "ASC" : "DESC";
   const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
   const pageSize = Math.min(100, Math.max(1, Math.floor(Number(req.query.pageSize) || 24)));
+
+  // 文件夹上下文：仅「全部文件」视图且未在搜索时生效（搜索结果跨文件夹）
+  let folderId = null;
+  let currentFolder = null;
+  let path = [];
+  let folders = [];
+  if (view === "files" && !q) {
+    if (folderParam && folderParam !== "root") {
+      const frow = await db.prepare("SELECT * FROM folders WHERE id = ? AND owner_id = ? AND deleted_at IS NULL").get(folderParam, req.user.id);
+      if (!frow) throw new HttpError(404, "文件夹不存在或已删除");
+      folderId = frow.id;
+      currentFolder = serializeFolder(frow);
+      const all = await db.prepare("SELECT id, name, parent_id FROM folders WHERE owner_id = ? AND deleted_at IS NULL").all(req.user.id);
+      const byId = new Map(all.map((r) => [r.id, r]));
+      const seen = new Set();
+      let cur = frow;
+      while (cur && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        path.unshift({ id: cur.id, name: cur.name });
+        cur = cur.parent_id ? byId.get(cur.parent_id) : null;
+      }
+    }
+    if (!kind || kind === "all") {
+      const fsel = "SELECT fo.*, (SELECT COUNT(*) FROM files cf WHERE cf.folder_id = fo.id AND cf.deleted_at IS NULL) AS file_count FROM folders fo";
+      const frows = folderId
+        ? await db.prepare(fsel + " WHERE fo.owner_id = ? AND fo.deleted_at IS NULL AND fo.parent_id = ? ORDER BY LOWER(fo.name) ASC").all(req.user.id, folderId)
+        : await db.prepare(fsel + " WHERE fo.owner_id = ? AND fo.deleted_at IS NULL AND fo.parent_id IS NULL ORDER BY LOWER(fo.name) ASC").all(req.user.id);
+      folders = frows.map((r) => serializeFolder(r));
+    }
+  }
 
   const where = ["f.owner_id = ?"];
   const params = [req.user.id];
   if (view === "trash") where.push("f.deleted_at IS NOT NULL");
   else where.push("f.deleted_at IS NULL");
   if (view === "starred") where.push("f.starred = 1");
+  if (view === "files" && !q) {
+    if (folderId) { where.push("f.folder_id = ?"); params.push(folderId); }
+    else { where.push("f.folder_id IS NULL"); }
+  }
   if (kind && kind !== "all") { where.push("f.kind = ?"); params.push(kind); }
   if (q) { where.push("f.name LIKE ? ESCAPE '\\'"); params.push(likePattern(q)); }
   const whereSql = where.join(" AND ");
@@ -47,6 +83,9 @@ router.get("/", wrap(async (req, res) => {
 
   res.json({
     items: rows.map((r) => serializeFile(r)),
+    folders,
+    currentFolder,
+    path,
     total,
     page,
     pageSize,
@@ -85,8 +124,12 @@ router.post("/batch", wrap(async (req, res) => {
     if (quota > 0 && (await usedBytesOf(req.user.id)) + totalSize > quota) {
       throw new HttpError(413, "存储空间不足，无法恢复所选文件");
     }
-    const stmt = db.prepare("UPDATE files SET deleted_at = NULL, updated_at = ? WHERE id = ?");
-    for (const r of toRestore) affected += Number((await stmt.run(now, r.id)).changes);
+    const liveFolders = new Set((await db.prepare("SELECT id FROM folders WHERE owner_id = ? AND deleted_at IS NULL").all(req.user.id)).map((f) => f.id));
+    const stmt = db.prepare("UPDATE files SET deleted_at = NULL, folder_id = ?, updated_at = ? WHERE id = ?");
+    for (const r of toRestore) {
+      const dest = r.folder_id && liveFolders.has(r.folder_id) ? r.folder_id : null;
+      affected += Number((await stmt.run(dest, now, r.id)).changes);
+    }
   } else if (action === "delete") {
     const stmt = db.prepare("DELETE FROM files WHERE id = ? AND owner_id = ?");
     for (const r of rows) {
@@ -146,6 +189,103 @@ router.post("/zip", wrap(async (req, res) => {
   archive.finalize();
 }));
 
+// ---------- 移动（文件 + 文件夹；targetId 为空表示根目录）----------
+router.post("/move", wrap(async (req, res) => {
+  const { ids, folderIds, targetId } = req.body || {};
+  let target = null;
+  if (targetId) {
+    const fr = await db.prepare("SELECT * FROM folders WHERE id = ? AND owner_id = ? AND deleted_at IS NULL").get(String(targetId), req.user.id);
+    if (!fr) throw new HttpError(404, "目标文件夹不存在");
+    target = fr.id;
+  }
+  let affected = 0;
+  if (Array.isArray(ids) && ids.length) {
+    if (ids.length > 500) throw new HttpError(400, "一次最多操作 500 个文件");
+    const ph = ids.map(() => "?").join(",");
+    const r = await db.prepare(`UPDATE files SET folder_id = ?, updated_at = ? WHERE owner_id = ? AND deleted_at IS NULL AND id IN (${ph})`)
+      .run(target, nowIso(), req.user.id, ...ids.map(String));
+    affected += Number(r.changes || 0);
+  }
+  if (Array.isArray(folderIds) && folderIds.length) {
+    for (const fid of folderIds.map(String)) {
+      if (fid === target) throw new HttpError(400, "不能把文件夹移动到它自己里面");
+      const row = await db.prepare("SELECT * FROM folders WHERE id = ? AND owner_id = ? AND deleted_at IS NULL").get(fid, req.user.id);
+      if (!row) continue;
+      if (target) {
+        const subtree = await folderSubtreeIds(req.user.id, fid);
+        if (subtree.includes(target)) throw new HttpError(400, "不能把文件夹移动到它自己或它的子文件夹里");
+      }
+      await db.prepare("UPDATE folders SET parent_id = ?, updated_at = ? WHERE id = ?").run(target, nowIso(), fid);
+      affected++;
+    }
+  }
+  if (!affected) throw new HttpError(400, "请选择要移动的文件");
+  audit(req.user.id, "file.move", `移动 ${affected} 项到${target ? "文件夹" : "根目录"}`, clientIp(req));
+  res.json({ ok: true, affected });
+}));
+
+// ---------- 复制文件（生成副本；targetId 省略时复制到原文件夹）----------
+function copyNameFor(base, n) {
+  const dot = base.lastIndexOf(".");
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  const ext = dot > 0 ? base.slice(dot) : "";
+  return stem + (n === 1 ? " (副本)" : ` (副本 ${n})`) + ext;
+}
+
+router.post("/copy", wrap(async (req, res) => {
+  const { ids, targetId } = req.body || {};
+  if (!Array.isArray(ids) || ids.length === 0) throw new HttpError(400, "未选择文件");
+  if (ids.length > 100) throw new HttpError(400, "一次最多复制 100 个文件");
+  // 约定：请求体里不带 targetId 字段 = 复制到原文件夹；targetId 为 null/空 = 根目录
+  const targetSpecified = targetId !== undefined;
+  let target = null;
+  if (targetSpecified && targetId) {
+    const fr = await db.prepare("SELECT * FROM folders WHERE id = ? AND owner_id = ? AND deleted_at IS NULL").get(String(targetId), req.user.id);
+    if (!fr) throw new HttpError(404, "目标文件夹不存在");
+    target = fr.id;
+  }
+  const ph = ids.map(() => "?").join(",");
+  const rows = await db.prepare(`SELECT * FROM files WHERE owner_id = ? AND deleted_at IS NULL AND id IN (${ph})`).all(req.user.id, ...ids.map(String));
+  if (rows.length === 0) throw new HttpError(404, "没有可复制的文件");
+  const totalSize = rows.reduce((sum, r) => sum + Number(r.size), 0);
+  const quota = await quotaOf(req.user);
+  if (quota > 0 && (await usedBytesOf(req.user.id)) + totalSize > quota) {
+    throw new HttpError(413, "存储空间不足，无法复制所选文件");
+  }
+
+  const nameCache = new Map(); // folderId -> Set(小写文件名)
+  const namesIn = async (folder) => {
+    const key = folder || "";
+    if (nameCache.has(key)) return nameCache.get(key);
+    const existing = folder
+      ? await db.prepare("SELECT name FROM files WHERE owner_id = ? AND deleted_at IS NULL AND folder_id = ?").all(req.user.id, folder)
+      : await db.prepare("SELECT name FROM files WHERE owner_id = ? AND deleted_at IS NULL AND folder_id IS NULL").all(req.user.id);
+    const set = new Set(existing.map((r) => String(r.name).toLowerCase()));
+    nameCache.set(key, set);
+    return set;
+  };
+
+  const created = [];
+  for (const row of rows) {
+    const destFolder = targetSpecified ? target : (row.folder_id || null);
+    const used = await namesIn(destFolder);
+    let n = 1, name = copyNameFor(row.name, n);
+    while (used.has(name.toLowerCase())) { n++; name = copyNameFor(row.name, n); }
+    used.add(name.toLowerCase());
+
+    const newFileId = newId(16);
+    const newKey = newStorageKey(newFileId);
+    const stream = await openStorageStream(row.storage_key);
+    await saveStreamToStorage(stream, Number(row.size), newKey, row.mime);
+    const now = nowIso();
+    await db.prepare("INSERT INTO files (id, owner_id, name, mime, size, storage_key, sha256, kind, created_at, updated_at, folder_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(newFileId, req.user.id, name, row.mime, Number(row.size), newKey, row.sha256 || null, row.kind, now, now, destFolder);
+    created.push(await db.prepare("SELECT * FROM files WHERE id = ?").get(newFileId));
+  }
+  audit(req.user.id, "file.copy", `复制 ${created.length} 个文件`, clientIp(req));
+  res.status(201).json({ ok: true, files: created.map((r) => serializeFile(r)) });
+}));
+
 router.get("/:id", wrap(async (req, res) => {
   const row = await ownFile(req, req.params.id);
   res.json({ file: serializeFile(row) });
@@ -187,7 +327,13 @@ router.post("/:id/restore", wrap(async (req, res) => {
   if (quota > 0 && (await usedBytesOf(req.user.id)) + Number(row.size) > quota) {
     throw new HttpError(413, "存储空间不足，无法恢复该文件");
   }
-  await db.prepare("UPDATE files SET deleted_at = NULL, updated_at = ? WHERE id = ?").run(nowIso(), row.id);
+  // 原文件夹已删除或不存在时，恢复到根目录
+  let folderId = row.folder_id || null;
+  if (folderId) {
+    const fr = await db.prepare("SELECT id FROM folders WHERE id = ? AND owner_id = ? AND deleted_at IS NULL").get(folderId, req.user.id);
+    if (!fr) folderId = null;
+  }
+  await db.prepare("UPDATE files SET deleted_at = NULL, folder_id = ?, updated_at = ? WHERE id = ?").run(folderId, nowIso(), row.id);
   res.json({ file: serializeFile(await db.prepare("SELECT * FROM files WHERE id = ?").get(row.id)) });
 }));
 

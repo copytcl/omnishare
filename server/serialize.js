@@ -32,9 +32,22 @@ export function serializeFile(row, extra = {}) {
     downloadCount: Number(row.download_count || 0),
     shareCount: row.share_count !== undefined ? Number(row.share_count) : undefined,
     sha256: row.sha256 || null,
+    folderId: row.folder_id || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at || null,
+    ...extra,
+  };
+}
+
+export function serializeFolder(row, extra = {}) {
+  return {
+    id: row.id,
+    name: row.name,
+    parentId: row.parent_id || null,
+    fileCount: row.file_count !== undefined ? Number(row.file_count) : undefined,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
     ...extra,
   };
 }

@@ -44,10 +44,22 @@ CREATE TABLE IF NOT EXISTS files (
   download_count INTEGER NOT NULL DEFAULT 0,
   created_at     TEXT NOT NULL,
   updated_at     TEXT NOT NULL,
-  deleted_at     TEXT
+  deleted_at     TEXT,
+  folder_id      TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_files_owner ON files(owner_id, deleted_at);
 CREATE INDEX IF NOT EXISTS idx_files_created ON files(created_at);
+
+CREATE TABLE IF NOT EXISTS folders (
+  id         TEXT PRIMARY KEY,
+  owner_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  parent_id  TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_folders_owner ON folders(owner_id, deleted_at);
 
 CREATE TABLE IF NOT EXISTS shares (
   id             TEXT PRIMARY KEY,
@@ -75,7 +87,8 @@ CREATE TABLE IF NOT EXISTS uploads (
   chunk_size   INTEGER NOT NULL,
   total_chunks INTEGER NOT NULL,
   created_at   TEXT NOT NULL,
-  updated_at   TEXT NOT NULL
+  updated_at   TEXT NOT NULL,
+  folder_id    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_uploads_owner ON uploads(owner_id);
 
@@ -155,10 +168,22 @@ CREATE TABLE IF NOT EXISTS files (
   download_count BIGINT NOT NULL DEFAULT 0,
   created_at     TEXT NOT NULL,
   updated_at     TEXT NOT NULL,
-  deleted_at     TEXT
+  deleted_at     TEXT,
+  folder_id      TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_files_owner ON files(owner_id, deleted_at);
 CREATE INDEX IF NOT EXISTS idx_files_created ON files(created_at);
+
+CREATE TABLE IF NOT EXISTS folders (
+  id         TEXT PRIMARY KEY,
+  owner_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  parent_id  TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_folders_owner ON folders(owner_id, deleted_at);
 
 CREATE TABLE IF NOT EXISTS shares (
   id             TEXT PRIMARY KEY,
@@ -186,7 +211,8 @@ CREATE TABLE IF NOT EXISTS uploads (
   chunk_size   BIGINT NOT NULL,
   total_chunks INTEGER NOT NULL,
   created_at   TEXT NOT NULL,
-  updated_at   TEXT NOT NULL
+  updated_at   TEXT NOT NULL,
+  folder_id    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_uploads_owner ON uploads(owner_id);
 
@@ -257,6 +283,10 @@ if (isPostgres) {
   });
   pool.on("error", (e) => console.error("[db] PostgreSQL 连接池错误:", e.message));
   await pool.query(PG_SCHEMA);
+  // 旧库升级：补上文件夹相关字段（新库在 CREATE TABLE 里已包含）
+  await pool.query("ALTER TABLE files ADD COLUMN IF NOT EXISTS folder_id TEXT");
+  await pool.query("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS folder_id TEXT");
+  try { await pool.query("CREATE INDEX IF NOT EXISTS idx_files_folder ON files(owner_id, folder_id)"); } catch {}
   console.log("[db] 使用 PostgreSQL 数据库");
 } else {
   let DatabaseSync;
@@ -290,6 +320,11 @@ if (isPostgres) {
   sqlite.exec("PRAGMA foreign_keys = ON");
   sqlite.exec("PRAGMA busy_timeout = 5000");
   sqlite.exec(SQLITE_SCHEMA);
+  // 旧库升级：补上文件夹相关字段
+  const colsOf = (t) => sqlite.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+  if (!colsOf("files").includes("folder_id")) sqlite.exec("ALTER TABLE files ADD COLUMN folder_id TEXT");
+  if (!colsOf("uploads").includes("folder_id")) sqlite.exec("ALTER TABLE uploads ADD COLUMN folder_id TEXT");
+  sqlite.exec("CREATE INDEX IF NOT EXISTS idx_files_folder ON files(owner_id, folder_id)");
 }
 
 // 统一接口：本地 SQLite 同步返回，PostgreSQL 返回 Promise；调用方一律 await

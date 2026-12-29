@@ -11,6 +11,7 @@ import { HttpError } from "./utils.js";
 
 import authRoutes from "./routes/auth.js";
 import uploadRoutes, { cleanupStaleUploads } from "./routes/uploads.js";
+import folderRoutes from "./routes/folders.js";
 import shareRoutes from "./routes/shares.js";
 import fileRoutes from "./routes/files.js";
 import adminRoutes from "./routes/admin.js";
@@ -75,6 +76,7 @@ app.get("/api/health", (req, res) => res.json({ ok: true, name: "OmniShare", ver
 app.use("/api", attachAuth, csrfGuard);
 app.use("/api/auth", authRoutes);
 app.use("/api/uploads", uploadRoutes);
+app.use("/api/folders", folderRoutes);
 app.use("/api", shareRoutes); // /files/:id/shares、/files/:id/quick-link、/shares…
 app.use("/api/files", fileRoutes);
 app.use("/api/admin", adminRoutes);

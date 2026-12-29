@@ -1,6 +1,6 @@
 # OmniShare · 全能文件分享站
 
-> 上传文件 → 生成分享链接 → 在线预览 → 下载。OmniShare 是一个开箱即用的**自托管文件分享站**：多用户与配额、分块断点续传、可管理的多条分享链接（密码 / 到期 / 下载上限 / 停用）、浏览器端 15+ 格式在线预览、回收站、收藏、API 令牌与开放 v1 API、管理后台、审计日志与统计，一条命令即可自托管；文件本体可存本地磁盘或 S3 兼容对象存储，元数据库可选 SQLite 或 PostgreSQL。
+> 上传文件 → 生成分享链接 → 在线预览 → 下载。OmniShare 是一个开箱即用的**自托管文件分享站**：多用户与配额、分块断点续传、可管理的多条分享链接（密码 / 到期 / 下载上限 / 停用）、浏览器端 15+ 格式在线预览、文件夹整理、回收站、收藏、API 令牌与开放 v1 API、管理后台、审计日志与统计，一条命令即可自托管；文件本体可存本地磁盘或 S3 兼容对象存储，元数据库可选 SQLite 或 PostgreSQL。
 
 - 技术栈：**Node.js 22+（内置 `node:sqlite`，零原生依赖；Bun 运行时自动回退 `bun:sqlite`）+ Express 5 + 本地磁盘 / S3 兼容对象存储（Prisma Object Store 等）+ 元数据库可选 SQLite 或 PostgreSQL（Prisma Postgres）+ 无构建步骤的原生 JS 单页应用**
 - 所有第三方预览库都从本机 `node_modules` 白名单分发（`/vendor/*`），**不依赖任何外部 CDN**
@@ -41,9 +41,12 @@
 **文件管理**
 
 - 网格 / 列表两种视图；按类型筛选、按上传时间 / 更新时间 / 名称 / 大小 / 下载次数排序，升降序切换
-- 全文搜索文件名、分页；批量选择后**打包成 ZIP 下载**（流式生成，不占内存）、批量收藏、批量移入回收站、批量恢复 / 彻底删除
+- **文件夹**：新建 / 重命名 / 移动 / 删除，支持多层嵌套；顶部面包屑导航与「返回上一级」；在哪个文件夹里上传，文件就存进哪个文件夹
+- **移动与复制**：单个或勾选多个文件后「移动到… / 复制到…」，在文件夹选择器里逐级浏览、也能当场新建文件夹；复制会生成「文件名 (副本)」并自动去重编号；文件夹本身同样可以移动（禁止移入自身或子文件夹）
+- 点击文件卡片 / 列表行的任意位置即可**直接预览**，不用先找「预览」按钮
+- 全文搜索文件名（跨文件夹）、分页；批量选择后**打包成 ZIP 下载**（流式生成，不占内存）、批量移动到 / 复制到…、批量收藏、批量移入回收站、批量恢复 / 彻底删除
 - 「我的收藏」视图（星标）
-- **回收站**：软删除、可恢复；超过保留天数（默认 30 天，可调）自动清理；可一键清空
+- **回收站**：软删除、可恢复；删除文件夹时其中的文件一并进入回收站（文件夹本身立即删除，恢复文件时若原文件夹已删除则回到根目录）；超过保留天数（默认 30 天，可调）自动清理；可一键清空
 - 重命名；卡片展示文件大小、类型、上传时间、下载次数与分享条数
 
 **分享链接**
@@ -110,6 +113,8 @@
 | ![用户管理](screenshots/11-admin-users.png) 管理后台：用户与配额 | ![站点设置](screenshots/12-admin-settings.png) 管理后台：站点设置 |
 | ![设置页](screenshots/09-settings.png) 个人设置：资料 / 密码 / 主题 / API 令牌 | ![浅色主题](screenshots/10-light-theme.png) 浅色主题 |
 | ![初始化](screenshots/01-setup.png) 首次启动：初始化管理员 | ![移动端](screenshots/19-mobile-files.png) 移动端适配 |
+| ![文件夹](screenshots/21-folders.png) 文件夹：网格卡片与「新建文件夹」 | ![文件夹视图](screenshots/22-folder-view.png) 文件夹内：面包屑导航 |
+| ![移动 / 复制选择器](screenshots/23-folder-picker.png) 移动 / 复制目标选择器（可当场新建文件夹） | ![移动端侧栏](screenshots/20-mobile-sidebar.png) 移动端侧栏 |
 
 > 其余截图见 [`screenshots/`](screenshots/)：JSON / 代码预览、上传续传提示、移动端侧栏等。所有截图均由 Playwright 对真实运行的实例拍摄。
 
@@ -272,9 +277,16 @@ Prisma Compute 免费档就能跑（每月 100 万次请求、360 GB·小时内�
 3. 如果在传输中**关闭或刷新了页面**：重新打开后，已经上传到服务器的分块会保留在任务队列中（显示「已完成 x/y 块」）。点击「选择文件继续」，选中**同一个原文件**（会校验文件大小），即可只补传剩余分块并完成合并。
 4. 服务端对分块采用「临时文件 + 校验长度后原子改名」的方式落盘，中断的半块不会被计入；24 小时未活动的未完成上传会被自动清理。
 
+### 文件夹、移动与复制
+
+- 首页工具栏上方的 **「＋ 新建文件夹」** 在当前目录创建文件夹；点击文件夹卡片 / 行即可进入，顶部面包屑可跳回任意上级。
+- 勾选文件后批量操作条里出现 **「移动到… / 复制到…」**（单个文件也可以在「⋯」菜单里操作）。弹窗里逐级浏览文件夹，「上一级」或点面包屑快速回退，底部按钮会写明将要移动到哪个目录；也可以点「新建文件夹」当场建一个新目录并选中它。
+- 复制出来的副本命名为 `原名 (副本).后缀`，同名再复制会自动变成 `(副本 2)`、`(副本 3)`；复制在本站内部重新拷贝一份文件本体，会检查配额。
+- 文件夹卡片「⋯」菜单：打开、重命名、移动到…、删除文件夹。删除文件夹会把其中的文件移入回收站（可恢复，恢复时若原文件夹已删则回到根目录）；不允许把文件夹移动到它自己或它的子文件夹里。
+
 ### 在线预览
 
-在文件卡片上点击「预览」或「预览」按钮。预览全部在浏览器完成：服务端只以 `raw` 内联模式提供文件流（图片 / 视频 / 音频 / PDF 可拖动进度条）。JSON 可切换树形与源码；ZIP 可浏览包内目录并继续预览其中的文件；PPTX 最多渲染 80 页、文本高亮上限 450 KB、文本预览超过 3 MB 会截断并提示下载。
+直接点击文件卡片 / 列表行的任意位置即可打开预览（也可以点卡片上的「预览」按钮）。预览全部在浏览器完成：服务端只以 `raw` 内联模式提供文件流（图片 / 视频 / 音频 / PDF 可拖动进度条）。JSON 可切换树形与源码；ZIP 可浏览包内目录并继续预览其中的文件；PPTX 最多渲染 80 页、文本高亮上限 450 KB、文本预览超过 3 MB 会截断并提示下载。
 
 ### 分享文件
 
@@ -344,7 +356,7 @@ curl -H "Authorization: Bearer os_xxx" "http://localhost:3000/api/v1/files?q=rep
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/` | `{name,size,mime}` → `{upload:{id,chunkSize,totalChunks,received}}`，校验单文件上限与配额 |
+| POST | `/` | `{name,size,mime,folderId?}` → `{upload:{id,chunkSize,totalChunks,received}}`，校验单文件上限与配额；`folderId` 指定存入的文件夹（缺省为根目录） |
 | GET | `/` | 未完成的上传任务（刷新后续传用） |
 | GET | `/:id` | 单个上传任务与已收到分块 |
 | PUT | `/:id/chunks/:index` | 上传一块（`application/octet-stream`，`Content-Length` 必须等于该块期望大小） |
@@ -355,10 +367,12 @@ curl -H "Authorization: Bearer os_xxx" "http://localhost:3000/api/v1/files?q=rep
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/?view=files\|starred\|trash&q=&kind=&sort=created\|updated\|name\|size\|downloads&order=asc\|desc&page=&pageSize=` | 列表（`kind`: image/video/audio/doc/archive/code/other） |
+| GET | `/?view=files\|starred\|trash&folder=&q=&kind=&sort=created\|updated\|name\|size\|downloads&order=asc\|desc&page=&pageSize=` | 列表（`kind`: image/video/audio/doc/archive/code/other）；`folder=<文件夹id>` 只列该文件夹，返回还附带 `folders`（子文件夹）、`path`（面包屑路径）、`currentFolder`；带 `q` 时跨全部文件夹搜索 |
 | POST | `/zip` | `{ids}` 批量打包为 ZIP 下载（流式生成，返回 `application/zip`） |
 | DELETE | `/trash` | 清空回收站 |
 | POST | `/batch` | `{action: "trash"\|"restore"\|"delete"\|"star"\|"unstar", ids}` |
+| POST | `/move` | `{ids?, folderIds?, targetId?}` 把文件 / 文件夹移动到 `targetId` 对应的文件夹（`null` = 根目录）；文件与文件夹可同时传；文件夹禁止移入自身或后代 |
+| POST | `/copy` | `{ids, targetId?}` 复制文件生成副本（新 id、新存储对象，名字加 `(副本)` 自动去重）；`targetId` 省略 = 复制到原文件夹，`null` = 根目录；校验配额 |
 | GET | `/:id` | 文件详情 |
 | PATCH | `/:id` | `{name?, starred?}` |
 | DELETE | `/:id` | 移入回收站（软删除） |
@@ -366,6 +380,16 @@ curl -H "Authorization: Bearer os_xxx" "http://localhost:3000/api/v1/files?q=rep
 | DELETE | `/:id/permanent` | 彻底删除（含磁盘文件） |
 | GET | `/:id/raw` | 内联流（支持 Range / HEAD）；`?dl=1` 作为下载计数 |
 | GET | `/:id/download` | 下载（`Content-Disposition: attachment`） |
+
+**文件夹 `/api/folders`**（需登录）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/tree` | 全部未删除文件夹（含 `parentId`、`fileCount`），前端拼树、移动 / 复制选择器用 |
+| POST | `/` | `{name, parentId?}` 新建文件夹（同目录重名返回 409） |
+| PATCH | `/:id` | `{name}` 重命名（同目录重名返回 409） |
+| POST | `/:id/move` | `{targetId?}` 移动文件夹（`null` = 根目录；移入自身或后代返回 400） |
+| DELETE | `/:id` | 删除文件夹及整棵子树；其中未删除的文件全部移入回收站，返回 `{filesTrashed, foldersRemoved}` |
 
 **分享 `/api`**（需登录）
 
@@ -402,7 +426,7 @@ omnishare/
 │   ├── serialize.js        # 输出结构（文件、分享状态、用户）
 │   ├── pages.js            # 服务端渲染的公开分享页 / 密码页 / 状态页
 │   ├── maintenance.js      # 过期回收站清理
-│   └── routes/             # auth / uploads / files / shares / public / admin / stats / tokens
+│   └── routes/             # auth / uploads / files / folders / shares / public / admin / stats / tokens
 ├── public/
 │   ├── index.html          # SPA 外壳
 │   └── assets/
@@ -414,6 +438,7 @@ omnishare/
 ├── scripts/seed-demo.js    # 生成演示数据（含迷你 PNG 生成器）
 ├── test/smoke.test.js      # 本地存储冒烟测试（真实启动服务，14 组用例）
 ├── test/s3.test.js         # S3 存储后端测试（内存版 S3 服务，7 组用例）
+├── test/folders.test.js    # 文件夹功能测试（文件夹增删改移、文件移动 / 复制、回收站回退、权限隔离，8 组用例）
 ├── test/pg-helper.js       # 可选：设置 TEST_DATABASE_URL 后让测试改跑 PostgreSQL 后端
 ├── screenshots/            # Playwright 实拍界面截图
 ├── Dockerfile / docker-compose.yml / .dockerignore
@@ -426,7 +451,7 @@ omnishare/
 
 ```
 data/
-├── omnishare.db      # SQLite（WAL 模式；设置 DATABASE_URL 后不再使用）：用户、会话、文件、分享、上传任务、下载日志、审计、令牌、设置
+├── omnishare.db      # SQLite（WAL 模式；设置 DATABASE_URL 后不再使用）：用户、会话、文件、文件夹、分享、上传任务、下载日志、审计、令牌、设置
 ├── secret.key        # 服务器密钥（AES-256-GCM 加密存储分享密码原文），务必和数据库一起备份
 ├── files/ab/<id>     # 文件本体（按 id 前两位分目录）
 └── tmp/<uploadId>/   # 上传中的分块临时目录
@@ -457,7 +482,9 @@ npm test
 13. 页面与静态资源（SPA、预览库、路径穿越防护、404 JSON）
 14. 退出登录后会话失效
 
-`test/s3.test.js` 启动一个内存版 S3 兼容服务（实现 PUT / 带 Range 的 GET / HEAD / DELETE），设置 `S3_*` 环境变量后加载应用，再覆盖 7 组用例：S3 后端启用、分块上传后对象带前缀写入桶且本地不留文件、Range/HEAD/下载、公开分享页、ZIP 从 S3 读流、v1 API 上传/下载/彻底删除同步删桶对象、桶中对象缺失时返回 404。`npm test` 共 21 个用例全部通过；Bun 1.3.3 下逐个文件运行也都通过。
+`test/s3.test.js` 启动一个内存版 S3 兼容服务（实现 PUT / 带 Range 的 GET / HEAD / DELETE），设置 `S3_*` 环境变量后加载应用，再覆盖 7 组用例：S3 后端启用、分块上传后对象带前缀写入桶且本地不留文件、Range/HEAD/下载、公开分享页、ZIP 从 S3 读流、v1 API 上传/下载/彻底删除同步删桶对象、桶中对象缺失时返回 404。
+
+`test/folders.test.js` 另起一个真实服务实例，覆盖 8 组用例：新建嵌套文件夹 / 重名校验 / 树接口、上传到指定文件夹与按文件夹列举（含路径与跨文件夹搜索）、文件移动、复制（副本命名去重、内容一致、省略目标复制到原文件夹）、文件夹重命名与移动（禁止移入自身或后代）、文件 + 文件夹混合多选移动、删除文件夹（文件进回收站、恢复回根目录、已删文件夹 404）、多用户权限隔离。`npm test` 共 29 个用例全部通过；Bun 下逐个文件运行也都通过。
 
 **PostgreSQL 后端测试**：设置 `TEST_DATABASE_URL` 指向一个**测试专用** PostgreSQL 库（会清空其 `public` schema），同一套 21 组用例会改跑 PostgreSQL 后端（工作区外网不可用时可用 `embedded-postgres` 起一个本地 PostgreSQL）：
 
@@ -465,7 +492,7 @@ npm test
 TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/omnishare_test npm test -- --test-concurrency=1
 ```
 
-21 组用例已用真实 PostgreSQL（19.0，embedded-postgres 官方二进制）验证全部通过，Node 22 与 Bun 1.3.3 均通过；SQL 只使用 PostgreSQL 12+ 标准语法。
+原有 21 组用例已用真实 PostgreSQL（19.0，embedded-postgres 官方二进制）验证全部通过；文件夹相关 SQL 同样只使用 PostgreSQL 12+ 标准语法（`ALTER TABLE ... ADD COLUMN IF NOT EXISTS` 旧库迁移、`CREATE INDEX IF NOT EXISTS`）。
 
 此外，界面部分用 Playwright（Chromium）对真实实例做过端到端验证并拍摄了 `screenshots/` 中的全部截图，覆盖：初始化 → 登录 → 分块上传（600 KB / 3 MB / 12 块）→ 暂停（服务端已保存 6/12 块）→ 继续 → 刷新页面后选择原文件续传 → 图片 / Markdown / JSON 预览 → 创建带密码分享 → 密码页解锁 → 分享页渲染 → 回收站恢复 → 管理员新建用户 → 普通用户登录 → 移动端布局 → 浅色主题切换。
 
