@@ -12,6 +12,10 @@ export { USE_S3 };
 
 let s3 = null;
 let Cmd = null;
+// 实际使用的桶名：默认取 S3_BUCKET；启动自检发现配置的桶名不存在且只有一个候选桶时自动纠正
+let BUCKET = S3_BUCKET;
+export function currentBucket() { return BUCKET; }
+
 if (USE_S3) {
   const mod = await import("@aws-sdk/client-s3");
   Cmd = mod;
@@ -24,7 +28,24 @@ if (USE_S3) {
     requestChecksumCalculation: "WHEN_REQUIRED",
     responseChecksumValidation: "WHEN_REQUIRED",
   });
-  console.log(`[storage] 使用 S3 对象存储：${S3_ENDPOINT} / ${S3_BUCKET}${S3_PREFIX ? " / " + S3_PREFIX : ""}`);
+  console.log(`[storage] 使用 S3 对象存储：${S3_ENDPOINT} / ${BUCKET}${S3_PREFIX ? " / " + S3_PREFIX : ""}`);
+  // 启动自检：若 S3_BUCKET 不在当前凭据可见的桶列表里（例如从别处复制错/桶重建过），
+  // 而列表里恰好只有一个 "user-" 开头的桶（Prisma Object Store 的桶名格式），就自动改用这个桶
+  try {
+    const out = await s3.send(new Cmd.ListBucketsCommand({}), { abortSignal: AbortSignal.timeout(8000) });
+    const names = (out.Buckets || []).map((b) => b.Name).filter(Boolean);
+    if (names.length && !names.includes(BUCKET)) {
+      const candidates = names.filter((n) => n.startsWith("user-"));
+      if (candidates.length === 1) {
+        console.log(`[storage] S3_BUCKET=${BUCKET} 不存在于当前凭据的桶列表，自动改用 ${candidates[0]}`);
+        BUCKET = candidates[0];
+      } else {
+        console.warn(`[storage] S3_BUCKET=${BUCKET} 不在桶列表中（可见：${names.join(", ")}）`);
+      }
+    }
+  } catch (e) {
+    console.warn("[storage] 启动桶自检失败（忽略）:", e?.Code || e?.name || e?.message || e);
+  }
 }
 
 function assertKey(key) {
@@ -61,7 +82,7 @@ export async function removeStorage(key) {
       fs.rmSync(storagePath(key), { force: true });
       return;
     }
-    await s3.send(new Cmd.DeleteObjectCommand({ Bucket: S3_BUCKET, Key: objectKey(key) }));
+    await s3.send(new Cmd.DeleteObjectCommand({ Bucket: BUCKET, Key: objectKey(key) }));
   } catch (e) {
     console.error("[storage] 删除失败:", key, e.message);
   }
@@ -82,7 +103,7 @@ export async function saveToStorage(tmpPath, key, mime) {
   const bodyStream = fs.createReadStream(tmpPath);
   try {
     await s3.send(new Cmd.PutObjectCommand({
-      Bucket: S3_BUCKET,
+      Bucket: BUCKET,
       Key: objectKey(key),
       Body: bodyStream,
       ContentLength: stat.size,
@@ -107,7 +128,7 @@ export async function saveStreamToStorage(body, size, key, mime) {
   }
   try {
     await s3.send(new Cmd.PutObjectCommand({
-      Bucket: S3_BUCKET,
+      Bucket: BUCKET,
       Key: objectKey(key),
       Body: body,
       ContentLength: size,
@@ -139,7 +160,7 @@ export async function saveBufferToStorage(buf, key, mime) {
     return;
   }
   await s3.send(new Cmd.PutObjectCommand({
-    Bucket: S3_BUCKET,
+    Bucket: BUCKET,
     Key: objectKey(key),
     Body: buf,
     ContentLength: buf.length,
@@ -150,7 +171,7 @@ export async function saveBufferToStorage(buf, key, mime) {
 /** 打开完整文件的只读流（批量 ZIP 打包等场景用） */
 export async function openStorageStream(key) {
   if (!USE_S3) return fs.createReadStream(storagePath(key));
-  const resp = await s3.send(new Cmd.GetObjectCommand({ Bucket: S3_BUCKET, Key: objectKey(key) }));
+  const resp = await s3.send(new Cmd.GetObjectCommand({ Bucket: BUCKET, Key: objectKey(key) }));
   return toNodeStream(resp.Body);
 }
 
@@ -250,7 +271,7 @@ export async function streamFile(req, res, { key, size, mime, filename, inline =
   let resp;
   try {
     resp = await s3.send(new Cmd.GetObjectCommand({
-      Bucket: S3_BUCKET,
+      Bucket: BUCKET,
       Key: objectKey(key),
       Range: `bytes=${start}-${end}`,
     }));

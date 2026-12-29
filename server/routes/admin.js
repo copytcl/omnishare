@@ -221,7 +221,7 @@ router.get("/diag", wrap(async (req, res) => {
   const cfg = await import("../config.js");
   const { USE_S3, S3_ENDPOINT, S3_BUCKET, S3_REGION, S3_FORCE_PATH_STYLE, S3_PREFIX, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY } = cfg;
   const { recentErrors } = await import("../diag.js");
-  const { storageBackend, listBucketsForDiag } = await import("../storage.js");
+  const { storageBackend, listBucketsForDiag, currentBucket } = await import("../storage.js");
   let probe = null;
   if (USE_S3) {
     try {
@@ -240,6 +240,7 @@ router.get("/diag", wrap(async (req, res) => {
     s3: USE_S3 ? {
       endpoint: S3_ENDPOINT,
       bucket: S3_BUCKET,
+      effectiveBucket: currentBucket(),
       region: S3_REGION,
       forcePathStyle: S3_FORCE_PATH_STYLE,
       prefix: S3_PREFIX,
