@@ -216,43 +216,4 @@ router.get("/audit", wrap(async (req, res) => {
   });
 }));
 
-// 线上诊断（仅管理员）：看运行环境、生效的存储配置和最近一次请求错误的完整信息
-router.get("/diag", wrap(async (req, res) => {
-  const cfg = await import("../config.js");
-  const { USE_S3, S3_ENDPOINT, S3_BUCKET, S3_REGION, S3_FORCE_PATH_STYLE, S3_PREFIX, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY } = cfg;
-  const { recentErrors } = await import("../diag.js");
-  const { storageBackend, listBucketsForDiag, currentBucket } = await import("../storage.js");
-  let probe = null;
-  if (USE_S3) {
-    try {
-      const resp = await fetch(S3_ENDPOINT, { method: "HEAD", signal: AbortSignal.timeout(8000) });
-      probe = `HTTP ${resp.status}`;
-    } catch (e) {
-      probe = `${e?.code || e?.name || "ERR"}: ${String(e?.message || e).slice(0, 200)}`;
-    }
-  }
-  res.json({
-    savedAt: new Date().toISOString(),
-    version: cfg.VERSION,
-    runtime: process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.version}`,
-    storage: storageBackend,
-    db: DB_KIND,
-    s3: USE_S3 ? {
-      endpoint: S3_ENDPOINT,
-      bucket: S3_BUCKET,
-      effectiveBucket: currentBucket(),
-      region: S3_REGION,
-      forcePathStyle: S3_FORCE_PATH_STYLE,
-      prefix: S3_PREFIX,
-      accessKeyTail: S3_ACCESS_KEY_ID.slice(-4),
-      secretLength: S3_SECRET_ACCESS_KEY.length,
-      rawEndpoint: String(process.env.S3_ENDPOINT || "").slice(0, 200),
-      rawBucket: String(process.env.S3_BUCKET || "").slice(0, 200),
-      probe,
-    } : null,
-    listBuckets: await listBucketsForDiag(),
-    recentErrors: recentErrors(),
-  });
-}));
-
 export default router;
