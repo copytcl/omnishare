@@ -8,6 +8,7 @@ import { ROOT, PORT, HOST, DATA_DIR, TRUST_PROXY, VERSION } from "./config.js";
 import { db, purgeExpiredSessions, userCount, DB_KIND } from "./db.js";
 import { attachAuth, csrfGuard } from "./auth.js";
 import { HttpError } from "./utils.js";
+import { recordError } from "./diag.js";
 
 import authRoutes from "./routes/auth.js";
 import uploadRoutes, { cleanupStaleUploads } from "./routes/uploads.js";
@@ -95,6 +96,7 @@ app.use((req, res) => {
 // ---------- 统一错误处理 ----------
 app.use((err, req, res, _next) => {
   if (res.headersSent) return res.destroy();
+  recordError(err, req);
   let status = 500;
   let message = "服务器开小差了，请稍后再试";
   if (err instanceof HttpError) {
