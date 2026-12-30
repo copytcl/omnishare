@@ -1300,7 +1300,7 @@
         const done = bytesDone(e);
         let statusText = "", cls = "";
         if (e.status === "uploading") {
-          statusText = fmtSize(done) + " / " + fmtSize(e.size) + " · " + pct.toFixed(0) + "%" + (e.speed > 0 ? " · " + fmtSize(e.speed) + "/s · 剩余 " + fmtDuration((e.size - done) / e.speed) : "") + (e.mode === "bg" ? " · 后台上传" : "");
+          statusText = fmtSize(done) + " / " + fmtSize(e.size) + " · " + pct.toFixed(0) + "%" + (e.speed > 0 ? " · " + fmtSize(e.speed) + "/s · 剩余 " + fmtDuration((e.size - done) / e.speed) : "");
         } else if (e.status === "paused") { statusText = "已暂停 · " + pct.toFixed(0) + "%"; cls = "paused"; }
         else if (e.status === "merging") statusText = "正在合并分块…";
         else if (e.status === "done") { statusText = "上传完成"; cls = "ok"; }
