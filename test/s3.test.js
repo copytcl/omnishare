@@ -8,9 +8,16 @@ import crypto from "node:crypto";
 import http from "node:http";
 import JSZip from "jszip";
 
-// ---------- 极简内存 S3 服务（只实现本测试用到的 PUT / GET(Range) / HEAD / DELETE） ----------
+// ---------- 极简内存 S3 服务（实现本测试用到的 PUT / GET(Range) / HEAD / DELETE 与 Multipart 分块直传） ----------
 const objects = new Map(); // "bucket/key" -> { buf, type }
+const multipart = new Map(); // uploadId -> { id, type, parts: Map<partNumber, Buffer> }
+let mpSeq = 0;
 const s3Requests = [];
+const md5 = (buf) => crypto.createHash("md5").update(buf).digest("hex");
+const s3Error = (res, status, code, message) => {
+  res.writeHead(status, { "content-type": "application/xml" });
+  res.end(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>${code}</Code><Message>${message}</Message></Error>`);
+};
 
 const s3 = http.createServer((req, res) => {
   const u = new URL(req.url, "http://localhost");
@@ -21,13 +28,77 @@ const s3 = http.createServer((req, res) => {
   const id = `${bucket}/${key}`;
   s3Requests.push(`${req.method} ${id}${req.headers.range ? " " + req.headers.range : ""}`);
 
+  // ---- Multipart Upload ----
+  const qUploadId = u.searchParams.get("uploadId");
+  if (req.method === "POST" && u.searchParams.has("uploads")) {
+    const uploadId = "mp-" + (++mpSeq);
+    multipart.set(uploadId, { id, type: String(req.headers["content-type"] || "application/octet-stream"), parts: new Map() });
+    req.resume();
+    res.writeHead(200, { "content-type": "application/xml" });
+    res.end(`<?xml version="1.0" encoding="UTF-8"?><InitiateMultipartUploadResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Bucket>${bucket}</Bucket><Key>${key}</Key><UploadId>${uploadId}</UploadId></InitiateMultipartUploadResult>`);
+    return;
+  }
+  if (req.method === "PUT" && qUploadId) {
+    const partNumber = Number(u.searchParams.get("partNumber"));
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const mp = multipart.get(qUploadId);
+      if (!mp) return s3Error(res, 404, "NoSuchUpload", "no such upload");
+      const buf = Buffer.concat(chunks);
+      mp.parts.set(partNumber, buf);
+      res.writeHead(200, { ETag: `"${md5(buf)}"` });
+      res.end();
+    });
+    return;
+  }
+  if (req.method === "POST" && qUploadId) {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const mp = multipart.get(qUploadId);
+      if (!mp) return s3Error(res, 404, "NoSuchUpload", "no such upload");
+      const body = Buffer.concat(chunks).toString();
+      const blocks = body.match(/<Part>[\s\S]*?<\/Part>/g) || [];
+      const parts = blocks.map((b) => ({
+        n: Number((/<PartNumber>(\d+)<\/PartNumber>/.exec(b) || [])[1]),
+        etag: String((/<ETag>([\s\S]*?)<\/ETag>/.exec(b) || [])[1] || "").replace(/&quot;/g, '"'),
+      }));
+      const bufs = [];
+      for (const p of parts.sort((a, b) => a.n - b.n)) {
+        const buf = mp.parts.get(p.n);
+        if (!buf || `"${md5(buf)}"` !== p.etag) return s3Error(res, 400, "InvalidPart", "bad part " + p.n);
+        bufs.push(buf);
+      }
+      const buf = Buffer.concat(bufs);
+      objects.set(mp.id, { buf, type: mp.type });
+      multipart.delete(qUploadId);
+      res.writeHead(200, { "content-type": "application/xml" });
+      res.end(`<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUploadResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Location>http://localhost/${mp.id}</Location><Bucket>${bucket}</Bucket><Key>${key}</Key><ETag>"${md5(buf)}-${parts.length}"</ETag></CompleteMultipartUploadResult>`);
+    });
+    return;
+  }
+  if (req.method === "DELETE" && qUploadId) {
+    multipart.delete(qUploadId);
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+  if (req.method === "GET" && u.searchParams.has("uploads")) {
+    // ListMultipartUploads（孤儿清理用）：返回当前未完成的分块直传
+    res.writeHead(200, { "content-type": "application/xml" });
+    const list = [...multipart.entries()].map(([uploadId, mp]) => `<Upload><Key>${mp.id.slice(mp.id.indexOf("/") + 1)}</Key><UploadId>${uploadId}</UploadId><Initiated>${new Date().toISOString()}</Initiated></Upload>`).join("");
+    res.end(`<?xml version="1.0" encoding="UTF-8"?><ListMultipartUploadsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Bucket>${bucket}</Bucket><IsTruncated>false</IsTruncated>${list}</ListMultipartUploadsResult>`);
+    return;
+  }
+
   if (req.method === "PUT") {
     const chunks = [];
     req.on("data", (c) => chunks.push(c));
     req.on("end", () => {
       const buf = Buffer.concat(chunks);
       objects.set(id, { buf, type: String(req.headers["content-type"] || "application/octet-stream") });
-      res.writeHead(200, { ETag: `"${crypto.createHash("md5").update(buf).digest("hex")}"` });
+      res.writeHead(200, { ETag: `"${md5(buf)}"` });
       res.end();
     });
     return;
@@ -154,22 +225,30 @@ test("S3 存储后端已启用并初始化站点", async () => {
   state.adminId = r.data.user.id;
 });
 
-test("分块上传：合并后写入 S3 桶，本地磁盘不留文件", async () => {
-  const buf = crypto.randomBytes(600 * 1024);
+test("分块上传：分块直传 S3（Multipart），本地磁盘不留分块也不留文件", async () => {
+  const buf = crypto.randomBytes(12 * 1024 * 1024); // 12MB → 5MB + 5MB + 2MB 三块（S3 要求除最后一块外每块 ≥ 5MB）
   state.bigBuf = buf;
   const init = await state.admin.json("POST", "/api/uploads", { name: "bucket-big.bin", size: buf.length, mime: "application/octet-stream" });
   assert.equal(init.status, 201, JSON.stringify(init.data));
   const up = init.data.upload;
+  assert.equal(up.chunkSize, 5 * 1024 * 1024, "对象存储下分块至少 5MB");
   assert.equal(up.totalChunks, 3);
+  assert.equal(multipart.size, 1, "初始化后应创建 Multipart Upload");
 
   for (let idx = 0; idx < 3; idx++) {
     const start = idx * up.chunkSize, end = Math.min(buf.length, start + up.chunkSize);
     const put = await state.admin("PUT", `/api/uploads/${up.id}/chunks/${idx}`, buf.subarray(start, end), { "content-type": "application/octet-stream" });
     assert.equal(put.status, 200);
   }
+  // 分块全部在桶里（未合并），本机临时目录没有这个上传的分块
+  assert.equal(multipart.get([...multipart.keys()][0]).parts.size, 3, "3 个分块应直传到 S3 Multipart");
+  assert.equal(fs.existsSync(path.join(dataDir, "tmp", up.id)), false, "本机临时目录不应有分块文件");
+
   const done = await state.admin.json("POST", `/api/uploads/${up.id}/complete`);
   assert.equal(done.status, 201, JSON.stringify(done.data));
-  assert.equal(done.data.file.sha256, crypto.createHash("sha256").update(buf).digest("hex"));
+  assert.equal(done.data.file.size, buf.length);
+  assert.equal(done.data.file.sha256, null, "分块直传无法顺序计算整文件 SHA-256");
+  assert.equal(multipart.size, 0, "合并后 Multipart Upload 应结束");
 
   const fileId = done.data.file.id;
   const storageKey = `${fileId.slice(0, 2)}/${fileId}`;
@@ -179,9 +258,9 @@ test("分块上传：合并后写入 S3 桶，本地磁盘不留文件", async (
   const stored = objects.get(`test-bucket/omnishare/${storageKey}`);
   assert.ok(stored, "文件对象应写入桶（带 S3_PREFIX=omnishare）");
   assert.equal(stored.buf.length, buf.length);
-  assert.equal(crypto.createHash("sha256").update(stored.buf).digest("hex"), done.data.file.sha256);
+  assert.ok(stored.buf.equals(buf), "桶里合并后的内容应与原文件逐字节一致");
 
-  // 本地 data/files 目录应为空 —— 文件本体不再落本地磁盘
+  // 本地 data/files 目录应为空 —— 文件本体不落本地磁盘
   const localFiles = [];
   (function walk(dir) {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -190,6 +269,28 @@ test("分块上传：合并后写入 S3 桶，本地磁盘不留文件", async (
     }
   })(path.join(dataDir, "files"));
   assert.deepEqual(localFiles, [], "本地 files 目录不应有文件本体");
+});
+
+test("对象存储下暂停 / 取消上传：分块 409、中止 Multipart 不留桶内碎片", async () => {
+  const buf = crypto.randomBytes(6 * 1024 * 1024); // 5MB + 1MB 两块
+  const init = await state.admin.json("POST", "/api/uploads", { name: "cancel-mp.bin", size: buf.length, mime: "application/octet-stream" });
+  assert.equal(init.status, 201, JSON.stringify(init.data));
+  const up = init.data.upload;
+  assert.equal(up.totalChunks, 2);
+  assert.equal(multipart.size, 1);
+  // 传第 1 块
+  const put0 = await state.admin("PUT", `/api/uploads/${up.id}/chunks/0`, buf.subarray(0, up.chunkSize), { "content-type": "application/octet-stream" });
+  assert.equal(put0.status, 200);
+  assert.deepEqual((await state.admin.json("GET", `/api/uploads/${up.id}`)).data.upload.received, [0]);
+  // 暂停：后续分块 409（hold 语义不变）
+  assert.equal((await state.admin.json("POST", `/api/uploads/${up.id}/hold`)).status, 200);
+  assert.equal((await state.admin("PUT", `/api/uploads/${up.id}/chunks/1`, buf.subarray(up.chunkSize), { "content-type": "application/octet-stream" })).status, 409);
+  assert.equal((await state.admin.json("DELETE", `/api/uploads/${up.id}/hold`)).status, 200);
+  // 取消：中止 Multipart Upload，桶里不留已传分块碎片
+  assert.equal((await state.admin.json("DELETE", `/api/uploads/${up.id}`)).status, 200);
+  assert.equal(multipart.size, 0, "取消后 Multipart Upload 应被中止");
+  assert.equal((await state.admin.json("GET", "/api/uploads")).data.items.length, 0);
+  assert.equal((await state.admin.json("PUT", `/api/uploads/${up.id}/chunks/1`, buf.subarray(up.chunkSize), { "content-type": "application/octet-stream" })).status, 404);
 });
 
 test("Range、HEAD 与完整下载都从 S3 读取", async () => {

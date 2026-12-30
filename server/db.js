@@ -88,9 +88,21 @@ CREATE TABLE IF NOT EXISTS uploads (
   total_chunks INTEGER NOT NULL,
   created_at   TEXT NOT NULL,
   updated_at   TEXT NOT NULL,
-  folder_id    TEXT
+  folder_id    TEXT,
+  storage_key  TEXT,
+  s3_upload_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_uploads_owner ON uploads(owner_id);
+
+-- S3 分块直传：每块上传成功后记录 ETag，合并 / 已收分块查询都看这张表
+CREATE TABLE IF NOT EXISTS upload_parts (
+  upload_id  TEXT NOT NULL REFERENCES uploads(id) ON DELETE CASCADE,
+  idx        INTEGER NOT NULL,
+  etag       TEXT NOT NULL,
+  size       INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (upload_id, idx)
+);
 
 CREATE TABLE IF NOT EXISTS download_logs (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -212,9 +224,20 @@ CREATE TABLE IF NOT EXISTS uploads (
   total_chunks INTEGER NOT NULL,
   created_at   TEXT NOT NULL,
   updated_at   TEXT NOT NULL,
-  folder_id    TEXT
+  folder_id    TEXT,
+  storage_key  TEXT,
+  s3_upload_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_uploads_owner ON uploads(owner_id);
+
+CREATE TABLE IF NOT EXISTS upload_parts (
+  upload_id  TEXT NOT NULL REFERENCES uploads(id) ON DELETE CASCADE,
+  idx        INTEGER NOT NULL,
+  etag       TEXT NOT NULL,
+  size       BIGINT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (upload_id, idx)
+);
 
 CREATE TABLE IF NOT EXISTS download_logs (
   id         BIGSERIAL PRIMARY KEY,
@@ -286,6 +309,8 @@ if (isPostgres) {
   // 旧库升级：补上文件夹相关字段（新库在 CREATE TABLE 里已包含）
   await pool.query("ALTER TABLE files ADD COLUMN IF NOT EXISTS folder_id TEXT");
   await pool.query("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS folder_id TEXT");
+  await pool.query("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS storage_key TEXT");
+  await pool.query("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS s3_upload_id TEXT");
   try { await pool.query("CREATE INDEX IF NOT EXISTS idx_files_folder ON files(owner_id, folder_id)"); } catch {}
   console.log("[db] 使用 PostgreSQL 数据库");
 } else {
@@ -324,6 +349,8 @@ if (isPostgres) {
   const colsOf = (t) => sqlite.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
   if (!colsOf("files").includes("folder_id")) sqlite.exec("ALTER TABLE files ADD COLUMN folder_id TEXT");
   if (!colsOf("uploads").includes("folder_id")) sqlite.exec("ALTER TABLE uploads ADD COLUMN folder_id TEXT");
+  if (!colsOf("uploads").includes("storage_key")) sqlite.exec("ALTER TABLE uploads ADD COLUMN storage_key TEXT");
+  if (!colsOf("uploads").includes("s3_upload_id")) sqlite.exec("ALTER TABLE uploads ADD COLUMN s3_upload_id TEXT");
   sqlite.exec("CREATE INDEX IF NOT EXISTS idx_files_folder ON files(owner_id, folder_id)");
 }
 

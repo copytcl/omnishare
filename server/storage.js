@@ -140,6 +140,95 @@ export async function saveStreamToStorage(body, size, key, mime) {
   }
 }
 
+// ---------- S3 Multipart Upload：分块直接流式上传到对象存储，不经过本机临时盘 ----------
+// S3 规定：除最后一块外，每个分块（part）不小于 5 MB，最多 10000 块
+export const S3_MIN_PART_SIZE = 5 * 1024 * 1024;
+export const S3_MAX_PARTS = 10000;
+
+/** 初始化分块直传（CreateMultipartUpload），返回 UploadId */
+export async function createMultipartUpload(key, mime) {
+  const out = await s3.send(new Cmd.CreateMultipartUploadCommand({
+    Bucket: BUCKET,
+    Key: objectKey(key),
+    ContentType: mime || "application/octet-stream",
+  }));
+  if (!out.UploadId) throw new Error("对象存储未返回 UploadId");
+  return out.UploadId;
+}
+
+/** 上传一个分块（partNumber 从 1 开始）；body 为可读流或 Buffer，必须正好 contentLength 字节。返回 ETag */
+export async function uploadPart(uploadId, key, partNumber, body, contentLength) {
+  const out = await s3.send(new Cmd.UploadPartCommand({
+    Bucket: BUCKET,
+    Key: objectKey(key),
+    UploadId: uploadId,
+    PartNumber: partNumber,
+    Body: body,
+    ContentLength: contentLength,
+  }));
+  if (!out.ETag) throw new Error("对象存储未返回分块 ETag");
+  return out.ETag;
+}
+
+/** 合并所有分块（CompleteMultipartUpload）；parts: [{ PartNumber, ETag }] 按序号升序 */
+export async function completeMultipartUpload(key, uploadId, parts) {
+  await s3.send(new Cmd.CompleteMultipartUploadCommand({
+    Bucket: BUCKET,
+    Key: objectKey(key),
+    UploadId: uploadId,
+    MultipartUpload: { Parts: parts },
+  }));
+}
+
+/** 中止未完成的分块直传（取消 / 过期清理），尽力而为，失败只记日志 */
+export async function abortMultipartUpload(key, uploadId) {
+  if (!USE_S3 || !uploadId) return;
+  try {
+    await s3.send(new Cmd.AbortMultipartUploadCommand({
+      Bucket: BUCKET,
+      Key: objectKey(key),
+      UploadId: uploadId,
+    }));
+  } catch (e) {
+    // NoSuchUpload 等忽略：目标就是让桶里不残留碎片
+    if (e?.Code !== "NoSuchUpload" && e?.name !== "NoSuchUpload") {
+      console.warn("[storage] 中止分块直传失败（忽略）:", key, e?.Code || e?.name || e?.message || e);
+    }
+  }
+}
+
+/** 清理桶里没有对应上传记录的孤儿 Multipart Upload（例如初始化时进程崩溃），返回清理数量 */
+export async function cleanupOrphanMultipartUploads(activeKeys, olderThanMs = 0) {
+  if (!USE_S3) return 0;
+  let count = 0;
+  try {
+    let keyMarker, uploadIdMarker;
+    for (let page = 0; page < 50; page++) {
+      const out = await s3.send(new Cmd.ListMultipartUploadsCommand({
+        Bucket: BUCKET,
+        Prefix: S3_PREFIX ? S3_PREFIX + "/" : undefined,
+        KeyMarker: keyMarker,
+        UploadIdMarker: uploadIdMarker,
+      }));
+      for (const u of out.Uploads || []) {
+        if (!u.Key || !u.UploadId) continue;
+        const rawKey = S3_PREFIX && u.Key.startsWith(S3_PREFIX + "/") ? u.Key.slice(S3_PREFIX.length + 1) : u.Key;
+        if (activeKeys.has(rawKey)) continue;
+        const age = u.Initiated ? Date.now() - new Date(u.Initiated).getTime() : olderThanMs;
+        if (age < olderThanMs) continue; // 刚创建、数据库还没来得及写入的跳过
+        await abortMultipartUpload(rawKey, u.UploadId);
+        count++;
+      }
+      if (!out.IsTruncated) break;
+      keyMarker = out.NextKeyMarker;
+      uploadIdMarker = out.NextUploadIdMarker;
+    }
+  } catch (e) {
+    console.warn("[storage] 清理孤儿分块直传失败（忽略）:", e?.message || e);
+  }
+  return count;
+}
+
 /** 直接把一段内存数据写入存储（演示数据脚本用） */
 export async function saveBufferToStorage(buf, key, mime) {
   if (!USE_S3) {

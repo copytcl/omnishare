@@ -31,13 +31,13 @@
 **文件与上传**
 
 - 拖拽到页面任意位置上传，或点击「上传文件」；多文件队列、实时进度 / 速度 / 剩余时间
-- **分块上传 + 断点续传**：默认 4 MB 分块、浏览器端 3 块并发；支持暂停 / 继续 / 取消 / 重试
+- **分块上传 + 断点续传**：默认 4 MB 分块（使用对象存储时每块至少 5 MB）、浏览器端 3 块并发；支持暂停 / 继续 / 取消 / 重试
 - **关闭或刷新页面后续传**：重新打开后上传任务会留在队列里，点击「选择文件继续」并选中原文件即可从已完成的分块继续（服务端按分块落盘，已收到的块不会重传）；也可以直接用上传按钮重新选择同一个文件，会自动接到这条待续传任务上继续传
 - **后台上传（Background Fetch）**：在支持 Background Fetch 的浏览器（Chrome / Edge / Opera / 三星浏览器，Android 74+）里，上传分块交给浏览器的 Service Worker 后台任务传输——切到其他应用、锁屏都继续传，关掉页面也会传完（系统通知栏显示进度），传完由 Service Worker 自动调用合并接口；重新打开页面时正在进行的后台任务会自动接回队列显示进度；浏览器或系统把后台任务取消时，任务自动标为「后台上传被浏览器取消」，点重试即可从断点继续；暂停 / 取消不调用浏览器的 abort() 接口（Chrome Android 上调用该接口会闪退），而是由服务端拒绝后续分块，让浏览器后台任务自然结束；Chrome 的结束通知可手动划掉，约 1 小时内自动清除
 - **不支持后台上传的浏览器**：退回页面内分块上传；上传期间用 Screen Wake Lock 保持屏幕常亮（离开页面自动释放）；切到后台被系统掐断时，回到页面自动从断点续传
-- 单文件默认上限 2 GB（管理后台可调 1 MB–100 GB）；上传大小校验、配额校验、SHA-256 落库
+- 单文件默认上限 2 GB（管理后台可调 1 MB–100 GB）；上传大小校验、配额校验；本地存储时整文件 SHA-256 落库
 - 下载支持 HTTP `Range`（拖动进度条 / 断点下载）、`HEAD`、RFC 5987 中文文件名、按类型设置安全响应头（HTML/SVG 等走 `Content-Security-Policy: sandbox`）
-- **文件存储可选本地磁盘或 S3 兼容对象存储**：设置 `S3_*` 环境变量后，文件本体改存 S3 桶（Prisma Object Store / MinIO / R2 / AWS S3），上传 / Range 预览 / 下载 / ZIP 打包 / 删除全部走对象存储
+- **文件存储可选本地磁盘或 S3 兼容对象存储**：设置 `S3_*` 环境变量后，文件本体改存 S3 桶（Prisma Object Store / MinIO / R2 / AWS S3），上传 / Range 预览 / 下载 / ZIP 打包 / 删除全部走对象存储；上传时每个分块由服务端直接写入对象存储的 Multipart Upload（整块经内存中转，不落本机临时盘），上传大小不受服务器剩余磁盘限制，取消 / 过期上传会自动中止并清掉桶里未完成的分块
 - **元数据库可选 SQLite 或 PostgreSQL（Prisma Postgres）**：设置 `DATABASE_URL` 即自动切换到 PostgreSQL 并自动建表（账号、文件记录、分享链接、审计全部持久化）；不设置则使用零依赖的 SQLite 文件
 
 **文件管理**
@@ -150,7 +150,7 @@ npm run seed     # 之后再 npm start
 ```bash
 npm start        # 启动服务
 npm run dev      # 开发模式（node --watch，改代码自动重启）
-npm test         # 运行全部自动测试（31 个用例：14 组冒烟 + 7 组 S3 模拟 + 8 组文件夹 + 2 组平台变量识别，使用临时数据目录）
+npm test         # 运行全部自动测试（33 个用例：15 组冒烟 + 8 组 S3 模拟 + 8 组文件夹 + 2 组平台变量识别，使用临时数据目录）
 npm run seed     # 生成演示数据（幂等：已存在则跳过）
 ```
 
@@ -195,14 +195,14 @@ location / {
 Prisma Compute 免费档就能跑（每月 100 万次请求、360 GB·小时内存、4 个活跃 vCPU·小时、10 GB 出站流量），全程在网页上点鼠标即可：
 
 1. 把仓库推送到 GitHub（本仓库）；打开 <https://console.prisma.io> → **New Project** → 选择这个仓库（Prisma Builds，默认 `npm ci` + `npm start`，无需改构建命令）。
-2. **零配置部署**：Prisma Compute 为每个服务自动注入一组 `COMPOSER_<服务名>_*` 资源变量：平台自动开通的 Prisma Postgres 连接串（`_DB_URL`）、Object Store 的端点 / 桶 / 密钥（`_STORE_URL`、`_STORE_BUCKET`、`_STORE_ACCESSKEYID`、`_STORE_SECRETACCESSKEY`）、监听端口（`_PORT`）和访问地址（`_ORIGIN`）。OmniShare 1.1.2 起自动识别这组变量：元数据存 Prisma Postgres、文件本体存 Object Store、数据目录使用系统临时目录、默认信任反向代理且 Cookie 仅走 HTTPS，连接仓库后直接部署，无需填写变量。
+2. **零配置部署**：Prisma Compute 为每个服务自动注入一组 `COMPOSER_<服务名>_*` 资源变量：平台自动开通的 Prisma Postgres 连接串（`_DB_URL`）、Object Store 的端点 / 桶 / 密钥（`_STORE_URL`、`_STORE_BUCKET`、`_STORE_ACCESSKEYID`、`_STORE_SECRETACCESSKEY`）、监听端口（`_PORT`）和访问地址（`_ORIGIN`）。OmniShare 1.0.9 起自动识别这组变量：元数据存 Prisma Postgres、文件本体存 Object Store、数据目录使用系统临时目录、默认信任反向代理且 Cookie 仅走 HTTPS，连接仓库后直接部署，无需填写变量。
 3. 点 **Deploy**，等状态变成 Live，打开分配的 `*.prisma.build` 域名按引导创建管理员即可。
 
 > **手动变量优先**：手动设置 `DATABASE_URL`、`S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`、`PORT`、`DATA_DIR`、`TRUST_PROXY`、`COOKIE_SECURE` 时使用手动设置的值（用于接入外部数据库 / 对象存储）。`MAX_UPLOAD_MB`、`DEFAULT_QUOTA_MB`、`CHUNK_SIZE_MB` 无平台默认值，通过环境变量设置。
 
-> **持久化**：Prisma Compute 无持久文件系统。零配置模式下元数据存 Prisma Postgres、文件本体存 Object Store，**重新部署不丢失数据**；临时分块目录仅在部署期间存在。
+> **持久化**：Prisma Compute 无持久文件系统。零配置模式下元数据存 Prisma Postgres、文件本体存 Object Store，**重新部署不丢失数据**；对象存储模式下分块直接写入桶里，不占本机磁盘（本地存储模式的临时分块目录仅在部署期间存在）。
 >
-> 兼容性：Prisma Compute 的运行时是 Bun（不是 Node）。本项目已做兼容：`server/db.js` 在 `node:sqlite` 不可用时自动回退到 `bun:sqlite`（配置 `DATABASE_URL` 时用纯 JS 的 `pg` 驱动，Node 和 Bun 通用）；已用 Bun 1.3.3 逐个测试文件运行全部 31 组测试通过（冒烟 14 + S3 模拟 7 + 文件夹 8 + COMPOSER 变量 2）。
+> 兼容性：Prisma Compute 的运行时是 Bun（不是 Node）。本项目已做兼容：`server/db.js` 在 `node:sqlite` 不可用时自动回退到 `bun:sqlite`（配置 `DATABASE_URL` 时用纯 JS 的 `pg` 驱动，Node 和 Bun 通用）；已用 Bun 1.3.3 逐个测试文件运行全部 33 组测试通过（冒烟 15 + S3 模拟 8 + 文件夹 8 + COMPOSER 变量 2）。
 
 ---
 
@@ -247,10 +247,10 @@ Prisma Compute 免费档就能跑（每月 100 万次请求、360 GB·小时内�
 
 ### 上传与断点续传
 
-1. 拖拽文件到页面，或点击右上角「上传文件」。大文件自动按分块上传（默认 4 MB / 块，最多 3 块并发）。
+1. 拖拽文件到页面，或点击右上角「上传文件」。大文件自动按分块上传（默认 4 MB / 块、使用对象存储时每块至少 5 MB，最多 3 块并发）。
 2. 上传中可**暂停 / 继续 / 取消**；失败可重试。
 3. 如果在传输中**关闭或刷新了页面**：重新打开后，已经上传到服务器的分块会保留在任务队列中（显示「已完成 x/y 块」）。点击「选择文件继续」，选中**同一个原文件**（会校验文件大小），即可只补传剩余分块并完成合并。
-4. 服务端对分块采用「临时文件 + 校验长度后原子改名」的方式落盘，中断的半块不会被计入；24 小时未活动的未完成上传会被自动清理。
+4. 本地存储时，服务端对分块采用「临时文件 + 校验长度后原子改名」的方式落盘；使用对象存储时，每个分块校验长度后整块上传到 S3 的 Multipart Upload 并记下 ETag，本机不落盘。中断的半块不会被计入，合并时缺块返回 409；24 小时未活动的未完成上传会被自动清理（对象存储下同时中止 Multipart Upload，释放已传分块）。
 
 ### 文件夹、移动与复制
 
@@ -335,8 +335,8 @@ curl -H "Authorization: Bearer os_xxx" "http://localhost:3000/api/v1/files?q=rep
 | GET | `/` | 未完成的上传任务（刷新后续传用） |
 | GET | `/:id` | 单个上传任务与已收到分块 |
 | PUT | `/:id/chunks/:index` | 上传一块（`application/octet-stream`，`Content-Length` 必须等于该块期望大小） |
-| POST | `/:id/complete` | 合并分块并生成文件；缺块返回 409 `{missing:[...]}` |
-| DELETE | `/:id` | 取消上传并清理临时分块 |
+| POST | `/:id/complete` | 合并分块并生成文件；缺块返回 409 `{missing:[...]}`（对象存储下由 S3 CompleteMultipartUpload 合并） |
+| DELETE | `/:id` | 取消上传并清理临时分块（对象存储下中止 Multipart Upload，桶里不留碎片） |
 
 **文件 `/api/files`**（需登录）
 
@@ -415,7 +415,7 @@ omnishare/
 │       └── favicon.svg
 ├── scripts/seed-demo.js    # 生成演示数据（含迷你 PNG 生成器）
 ├── test/smoke.test.js      # 本地存储冒烟测试（真实启动服务，14 组用例）
-├── test/s3.test.js         # S3 存储后端测试（内存版 S3 服务，7 组用例）
+├── test/s3.test.js         # S3 存储后端测试（内存版 S3 服务，8 组用例）
 ├── test/folders.test.js    # 文件夹功能测试（文件夹增删改移、文件移动 / 复制、回收站回退、权限隔离，8 组用例）
 ├── test/composer-env.test.js # Prisma Compute 平台变量（COMPOSER_*）自动识别测试（2 组用例）
 ├── test/pg-helper.js       # 可选：设置 TEST_DATABASE_URL 后让测试改跑 PostgreSQL 后端
@@ -433,7 +433,7 @@ data/
 ├── omnishare.db      # SQLite（WAL 模式；设置 DATABASE_URL 后不再使用）：用户、会话、文件、文件夹、分享、上传任务、下载日志、审计、令牌、设置
 ├── secret.key        # 服务器密钥（AES-256-GCM 加密存储分享密码原文），务必和数据库一起备份
 ├── files/ab/<id>     # 文件本体（按 id 前两位分目录）
-└── tmp/<uploadId>/   # 上传中的分块临时目录
+└── tmp/<uploadId>/   # 上传中的分块临时目录（仅本地存储模式）
 ```
 
 ---

@@ -1845,7 +1845,7 @@
       '<div class="field-row"><div class="field"><label>单文件大小上限（MB）</label><input class="input" name="maxUploadMB" type="number" min="1" step="1" value="' + num(Number(s.maxUploadBytes) / MB) + '" required></div>' +
       '<div class="field"><label>新用户默认配额（GB）</label><input class="input" name="defaultQuotaGB" type="number" min="0" step="0.1" value="' + num(Number(s.defaultQuotaBytes) / GB) + '" required><div class="hint">填 0 表示不限制总空间</div></div></div>' +
       '<div class="field-row"><div class="field"><label>回收站保留天数</label><input class="input" name="trashRetentionDays" type="number" min="1" max="3650" value="' + Number(s.trashRetentionDays) + '" required></div>' +
-      '<div class="field"><label>上传分块大小（MB）</label><input class="input" name="chunkSizeMB" type="number" min="0.25" max="64" step="0.25" value="' + num(Number(s.chunkSize) / MB) + '" required><div class="hint">仅影响之后新开始的上传任务</div></div></div>' +
+      '<div class="field"><label>上传分块大小（MB）</label><input class="input" name="chunkSizeMB" type="number" min="0.25" max="64" step="0.25" value="' + num(Number(s.chunkSize) / MB) + '" required><div class="hint">仅影响之后新开始的上传任务；使用对象存储（S3）时每块至少 5 MB</div></div></div>' +
       '</div></div><div><button class="btn btn-primary" type="submit">保存设置</button></div></form>';
     const form = box.querySelector("#site-settings");
     form.addEventListener("submit", async (e) => {
