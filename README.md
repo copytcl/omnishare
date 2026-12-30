@@ -193,14 +193,14 @@ location / {
 Prisma Compute 免费档就能跑（每月 100 万次请求、360 GB·小时内存、4 个活跃 vCPU·小时、10 GB 出站流量），全程在网页上点鼠标即可：
 
 1. 把仓库推送到 GitHub（本仓库）；打开 <https://console.prisma.io> → **New Project** → 选择这个仓库（Prisma Builds，默认 `npm ci` + `npm start`，无需改构建命令）。
-2. **不需要填写任何变量**。Prisma Compute 会给每个服务自动注入一组 `COMPOSER_<服务名>_*` 资源变量：平台自动开通的 Prisma Postgres 连接串（`_DB_URL`）、Object Store 的端点 / 桶 / 密钥（`_STORE_URL`、`_STORE_BUCKET`、`_STORE_ACCESSKEYID`、`_STORE_SECRETACCESSKEY`）、监听端口（`_PORT`）和访问地址（`_ORIGIN`）。OmniShare 1.1.2 起会自动识别这组变量并**零配置**启用：元数据存 Prisma Postgres、文件本体存 Object Store、数据目录自动落到系统临时目录、默认信任反向代理且 Cookie 只走 HTTPS——和其他 Prisma 模板项目一样，连上仓库直接部署就行。
+2. **零配置部署**：Prisma Compute 为每个服务自动注入一组 `COMPOSER_<服务名>_*` 资源变量：平台自动开通的 Prisma Postgres 连接串（`_DB_URL`）、Object Store 的端点 / 桶 / 密钥（`_STORE_URL`、`_STORE_BUCKET`、`_STORE_ACCESSKEYID`、`_STORE_SECRETACCESSKEY`）、监听端口（`_PORT`）和访问地址（`_ORIGIN`）。OmniShare 1.1.2 起自动识别这组变量：元数据存 Prisma Postgres、文件本体存 Object Store、数据目录使用系统临时目录、默认信任反向代理且 Cookie 仅走 HTTPS，连接仓库后直接部署，无需填写变量。
 3. 点 **Deploy**，等状态变成 Live，打开分配的 `*.prisma.build` 域名按引导创建管理员即可。
 
-> **手动变量仍然优先**：`DATABASE_URL`、`S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`、`PORT`、`DATA_DIR`、`TRUST_PROXY`、`COOKIE_SECURE` 只要手动设置了就用你填的值（接自己的外部数据库 / 桶时用；旧版部署时手填过变量的继续有效，不用改）。单文件上限 `MAX_UPLOAD_MB`、默认配额 `DEFAULT_QUOTA_MB`、分块大小 `CHUNK_SIZE_MB` 这些没有平台默认值的项，想调再填。
+> **手动变量优先**：手动设置 `DATABASE_URL`、`S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`、`PORT`、`DATA_DIR`、`TRUST_PROXY`、`COOKIE_SECURE` 时使用手动设置的值（用于接入外部数据库 / 对象存储）。`MAX_UPLOAD_MB`、`DEFAULT_QUOTA_MB`、`CHUNK_SIZE_MB` 无平台默认值，通过环境变量设置。
 
-> **关于持久化**：Prisma Compute 没有持久文件系统（官方文档明确说明）。零配置模式下元数据在平台自带的 Prisma Postgres、文件本体在 Object Store，整个站点**重新部署不丢任何数据**；只有临时分块目录在部署期间是临时的。
+> **持久化**：Prisma Compute 无持久文件系统。零配置模式下元数据存 Prisma Postgres、文件本体存 Object Store，**重新部署不丢失数据**；临时分块目录仅在部署期间存在。
 >
-> 兼容性：Prisma Compute 的运行时是 Bun（不是 Node）。本项目已做兼容：`server/db.js` 在 `node:sqlite` 不可用时自动回退到 `bun:sqlite`（配置 `DATABASE_URL` 时用纯 JS 的 `pg` 驱动，Node 和 Bun 通用）；已用 Bun 1.3.3 逐个测试文件跑通全部 31 组测试（冒烟 14 + S3 模拟 7 + 文件夹 8 + COMPOSER 变量 2）。
+> 兼容性：Prisma Compute 的运行时是 Bun（不是 Node）。本项目已做兼容：`server/db.js` 在 `node:sqlite` 不可用时自动回退到 `bun:sqlite`（配置 `DATABASE_URL` 时用纯 JS 的 `pg` 驱动，Node 和 Bun 通用）；已用 Bun 1.3.3 逐个测试文件运行全部 31 组测试通过（冒烟 14 + S3 模拟 7 + 文件夹 8 + COMPOSER 变量 2）。
 
 ---
 
@@ -227,7 +227,7 @@ Prisma Compute 免费档就能跑（每月 100 万次请求、360 GB·小时内�
 | `S3_FORCE_PATH_STYLE` | `0` | `0` = 虚拟主机风格（`bucket.endpoint/key`，Prisma Object Store / AWS S3 用）；`1` = 路径风格（`endpoint/bucket/key`，MinIO 等用） |
 | `S3_PREFIX` | 空 | 对象键前缀（例如 `omnishare`） |
 
-**Prisma Compute 零配置**：部署在 Prisma Compute 上时，平台会自动注入 `COMPOSER_<服务名>_*` 变量（`_DB_URL`、`_STORE_URL`、`_STORE_BUCKET`、`_STORE_ACCESSKEYID`、`_STORE_SECRETACCESSKEY`、`_PORT`、`_ORIGIN`），程序检测到后会自动当作 `DATABASE_URL`、`S3_*`、`PORT` 使用（`DATA_DIR` 默认用系统临时目录，`TRUST_PROXY` / `COOKIE_SECURE` 默认开）；你手动设置的同名标准变量永远优先。
+**Prisma Compute 零配置**：部署在 Prisma Compute 上时，平台会自动注入 `COMPOSER_<服务名>_*` 变量（`_DB_URL`、`_STORE_URL`、`_STORE_BUCKET`、`_STORE_ACCESSKEYID`、`_STORE_SECRETACCESSKEY`、`_PORT`、`_ORIGIN`），程序检测到后会自动当作 `DATABASE_URL`、`S3_*`、`PORT` 使用（`DATA_DIR` 默认用系统临时目录，`TRUST_PROXY` / `COOKIE_SECURE` 默认开）；手动设置的标准变量优先。
 
 **对象存储（可选）**：`S3_ENDPOINT`、`S3_BUCKET`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` 四项都设置后，文件本体（上传 / 预览 / Range / 下载 / ZIP 打包 / 删除）全部改走 S3 兼容对象存储，本地 `DATA_DIR/files` 不再保存文件；不设置则仍使用本地磁盘，行为不变。可接 Prisma Object Store（在 Prisma Console 建 Bucket → Mint access key 拿到 endpoint / bucketName / accessKeyId / secretAccessKey），也可接 MinIO、Cloudflare R2、AWS S3 等任意 S3 兼容服务。
 
