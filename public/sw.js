@@ -33,7 +33,7 @@ self.addEventListener("backgroundfetchsuccess", (event) => {
       else error = (data && data.error) || ("合并失败（HTTP " + res.status + "）");
     } catch (e) { error = "网络错误，合并失败"; }
     try { await event.updateUI({ title: ok ? "上传完成：" + ((file && file.name) || "") : "上传失败：" + (error || "") }); } catch (e) {}
-    await notifyClients({ type: "bg-upload-complete", uploadId, ok, file, error });
+    await notifyClients({ type: "bg-upload-complete", uploadId, jobId: String((reg && reg.id) || ""), ok, file, error });
   })());
 });
 
@@ -42,13 +42,13 @@ self.addEventListener("backgroundfetchfail", (event) => {
   event.waitUntil((async () => {
     const reg = event.registration;
     try { await event.updateUI({ title: "后台上传中断" }); } catch (e) {}
-    await notifyClients({ type: "bg-upload-fail", uploadId: uploadIdOf(reg), reason: (reg && reg.failureReason) || "fetch-error" });
+    await notifyClients({ type: "bg-upload-fail", uploadId: uploadIdOf(reg), jobId: String((reg && reg.id) || ""), reason: (reg && reg.failureReason) || "fetch-error" });
   })());
 });
 
 // 被暂停 / 取消
 self.addEventListener("backgroundfetchabort", (event) => {
   event.waitUntil((async () => {
-    await notifyClients({ type: "bg-upload-abort", uploadId: uploadIdOf(event.registration) });
+    await notifyClients({ type: "bg-upload-abort", uploadId: uploadIdOf(event.registration), jobId: String((event.registration && event.registration.id) || "") });
   })());
 });

@@ -1027,6 +1027,7 @@
   // ============================================================
   const UM = (function () {
     const entries = [];
+    const cancelledIds = new Set(); // 已取消的上传：忽略浏览器后台任务迟到的失败通知
     let renderTimer = null;
     const CONCURRENCY = 3;
 
@@ -1068,11 +1069,12 @@
 
     async function startBackgroundFetch(e, reg) {
       if (e.status !== "uploading" || !e.file) return;
+      const id = "omni-" + e.uploadId + "-" + Math.random().toString(36).slice(2, 7);
       const reqs = [];
       for (let i = 0; i < e.totalChunks; i++) {
         if (e.uploaded.has(i)) continue;
         const start = i * e.chunkSize, end = Math.min(e.size, start + e.chunkSize);
-        reqs.push(new Request("/api/uploads/" + e.uploadId + "/chunks/" + i, {
+        reqs.push(new Request("/api/uploads/" + e.uploadId + "/chunks/" + i + "?job=" + encodeURIComponent(id), {
           method: "PUT", body: e.file.slice(start, end), credentials: "include",
           headers: { "Content-Type": "application/octet-stream" },
         }));
@@ -1080,13 +1082,23 @@
       if (!reqs.length) { return runEntry(e); }
       e.mode = "bg"; e.baseBytes = receivedBytesOf(e); e.bgLoaded = 0;
       try {
-        const id = "omni-" + e.uploadId + "-" + Math.random().toString(36).slice(2, 7);
+        // 解除服务端暂停标记并声明只接受本任务的分块（暂停后继续上传时，旧的浏览器后台任务收不到认可会自动结束）
+        await api("DELETE", "/api/uploads/" + e.uploadId + "/hold?job=" + encodeURIComponent(id), null, { authRedirect: false }).catch(() => {});
+        if (e.status !== "uploading") {
+          if (e.status === "paused") api("POST", "/api/uploads/" + e.uploadId + "/hold", null, { authRedirect: false }).catch(() => {});
+          return;
+        }
         const bf = await reg.backgroundFetch.fetch(id, reqs, {
           title: "上传 " + e.name,
           icons: [{ src: "/static/favicon.svg", sizes: "any", type: "image/svg+xml" }],
         });
-        e.bg = bf;
-        if (e.status !== "uploading") { try { bf.abort(); } catch (err) {} return; } // 注册过程中被暂停/取消
+        e.bg = bf; e.bgId = id;
+        if (e.status !== "uploading") {
+          // 注册过程中被暂停/取消：不调用 bf.abort()（Chrome Android 上取消后台任务可能导致浏览器闪退），
+          // 由服务端拒绝后续分块（暂停→hold 409 / 取消→已删除 404），让浏览器自己结束任务并收起通知
+          if (e.status === "paused") api("POST", "/api/uploads/" + e.uploadId + "/hold", null, { authRedirect: false }).catch(() => {});
+          return;
+        }
         const onProgress = () => { if (e.bg === bf) { e.bgLoaded = bf.uploaded || 0; scheduleRender(); } };
         bf.addEventListener("progress", onProgress);
         onProgress();
@@ -1109,7 +1121,7 @@
           if (!bf) continue;
           const e = entries.find((x) => x.uploadId === uploadId);
           if (!e || e.status === "done") continue;
-          e.mode = "bg"; e.status = "uploading"; e.error = ""; e.speed = 0; e.bg = bf;
+          e.mode = "bg"; e.status = "uploading"; e.error = ""; e.speed = 0; e.bg = bf; e.bgId = id;
           e.baseBytes = receivedBytesOf(e); e.bgLoaded = bf.uploaded || 0;
           bf.addEventListener("progress", () => { if (e.bg === bf) { e.bgLoaded = bf.uploaded || 0; scheduleRender(); } });
           scheduleRender();
@@ -1117,9 +1129,29 @@
       } catch (err) {}
     }
 
+    function sameJob(e, d) { return !e || !e.bgId || !d.jobId || e.bgId === d.jobId; }
+    async function reconcileBackground() {
+      // 页面回到前台时核对：浏览器里已不存在的后台任务（被浏览器/系统取消）→ 标记为中断，可点重试从断点继续
+      try {
+        const reg = await withTimeout(getBgReg(), 3000);
+        if (!reg || !reg.backgroundFetch) return;
+        const ids = await reg.backgroundFetch.getIds();
+        let changed = false;
+        for (const e of entries) {
+          if (e.status === "uploading" && e.mode === "bg" && e.bg && e.bgId && !ids.includes(e.bgId)) {
+            e.status = "error"; e.error = "后台上传被浏览器取消，点重试继续"; e.mode = ""; e.bg = null; e.bgId = ""; e.speed = 0; changed = true;
+            toast("「" + e.name + "」后台上传被浏览器取消，可点重试继续", "error");
+          }
+        }
+        if (changed) scheduleRender();
+      } catch (err) {}
+    }
     function onBgMessage(d) {
       if (!d || !d.uploadId || String(d.type || "").indexOf("bg-upload-") !== 0) return;
       const e = entries.find((x) => x.uploadId === d.uploadId) || null;
+      if (!e && cancelledIds.has(d.uploadId)) return; // 用户已取消，忽略迟到的完成/失败通知
+      // 旧任务的迟到消息（暂停后重试已开了新任务）：忽略
+      if (e && e.status === "uploading" && e.mode === "bg" && !sameJob(e, d)) return;
       if (d.type === "bg-upload-complete") {
         if (!d.ok) {
           if (e) { e.status = "error"; e.error = d.error || "合并失败"; e.mode = ""; e.bg = null; e.speed = 0; scheduleRender(); }
@@ -1134,9 +1166,15 @@
         toast("「" + (file.name || (e && e.name) || "文件") + "」上传完成", "ok");
         refreshAfterMutation();
       } else if (d.type === "bg-upload-fail") {
-        if (e && (e.status === "uploading" || e.status === "init")) {
-          e.status = "error"; e.error = "后台上传中断，点重试可从断点继续"; e.mode = ""; e.bg = null; e.speed = 0; scheduleRender();
+        if (e && e.bg && (e.status === "uploading" || e.status === "init")) {
+          e.status = "error"; e.error = "后台上传中断，点重试可从断点继续"; e.mode = ""; e.bg = null; e.bgId = ""; e.speed = 0; scheduleRender();
           toast("「" + e.name + "」后台上传中断，可点重试继续", "error");
+        }
+      } else if (d.type === "bg-upload-abort") {
+        // 用户自己点暂停/取消时状态已先改掉，这里只处理"浏览器/系统把后台任务取消了"的情况
+        if (e && e.status === "uploading" && e.mode === "bg" && e.bg && sameJob(e, d)) {
+          e.status = "error"; e.error = "后台上传被浏览器取消，点重试继续"; e.mode = ""; e.bg = null; e.bgId = ""; e.speed = 0; scheduleRender();
+          toast("「" + e.name + "」后台上传被浏览器取消，可点重试继续", "error");
         }
       }
     }
@@ -1233,19 +1271,27 @@
     function pause(e) {
       if (!e || e.status !== "uploading") return;
       e.status = "paused"; e.speed = 0;
-      if (e.bg) { const b = e.bg; e.bg = null; try { b.abort(); } catch (err) {} }
+      if (e.bg || e.mode === "bg") {
+        // 不调用 bf.abort()（Chrome Android 上取消后台任务可能闪退）：让服务端拒绝后续分块，后台任务自然结束并收起通知
+        const id = e.uploadId;
+        e.bg = null; e.bgId = ""; e.mode = ""; e.bgPaused = true;
+        e.holdPromise = api("POST", "/api/uploads/" + id + "/hold", null, { authRedirect: false }).catch(() => {});
+      }
       for (const xhr of e.xhrs.values()) { try { xhr.abort(); } catch (err) {} }
       e.xhrs.clear(); e.inflight.clear(); scheduleRender();
     }
     function resume(e) {
       if (!e || e.status !== "paused") return;
-      if (e.mode === "bg" || e.bg) { e.mode = ""; e.bg = null; e.status = "uploading"; retry(e); return; }
+      if (e.bgPaused || e.mode === "bg" || e.bg) { e.bgPaused = false; e.mode = ""; e.bg = null; e.bgId = ""; e.status = "uploading"; retry(e); return; }
       e.status = "uploading"; e.error = ""; scheduleRender(); runEntry(e);
     }
     function cancel(e) {
       if (!e) return;
-      e.status = "cancelled";
-      if (e.bg) { const b = e.bg; e.bg = null; try { b.abort(); } catch (err) {} }
+      e.status = "cancelled"; e.bgPaused = false;
+      // 不调用 bf.abort()（Chrome Android 上取消后台任务可能导致浏览器闪退）：
+      // 删除服务端上传记录后，待传分块会得到 404，浏览器后台任务自然失败结束并收起通知
+      if (e.bg || e.bgId || e.mode === "bg") { e.bg = null; e.bgId = ""; e.mode = ""; }
+      if (e.uploadId) { const cid = e.uploadId; cancelledIds.add(cid); setTimeout(() => cancelledIds.delete(cid), 120000); }
       for (const xhr of e.xhrs.values()) { try { xhr.abort(); } catch (err) {} }
       e.xhrs.clear(); e.inflight.clear();
       if (e.uploadId) api("DELETE", "/api/uploads/" + e.uploadId, null, { authRedirect: false }).catch(() => {});
@@ -1255,13 +1301,15 @@
     async function retry(e) {
       if (!e) return;
       if (!e.uploadId) { e.status = "init"; e.error = ""; scheduleRender(); initEntry(e); return; }
+      // 先等暂停标记落库完成，避免"解除暂停"先于"暂停"到达服务端
+      if (e.holdPromise) { await e.holdPromise; e.holdPromise = null; }
       try {
         const res = await api("GET", "/api/uploads/" + e.uploadId);
         e.uploaded = new Set(res.upload.received || []); e.chunkSize = res.upload.chunkSize; e.totalChunks = res.upload.totalChunks;
       } catch (err) {
         e.uploadId = null; e.uploaded = new Set(); e.status = "init"; e.error = ""; scheduleRender(); initEntry(e); return;
       }
-      e.mode = ""; e.error = ""; e.status = "uploading"; scheduleRender(); pump(e);
+      e.mode = ""; e.bg = null; e.bgId = ""; e.error = ""; e.status = "uploading"; scheduleRender(); pump(e);
     }
     function chooseFile(e) {
       if (!e) return;
@@ -1354,6 +1402,7 @@
         for (const e of entries) { if (e.status === "uploading") { e._lastT = 0; } }
         // 浏览器不支持后台上传时，切后台可能把 XHR 掐断 → 回到页面自动从断点续传
         for (const e of entries) { if (e.status === "error" && e.wasHidden) { e.wasHidden = false; retry(e); } }
+        reconcileBackground();
         scheduleRender();
       }
       syncWakeLock();

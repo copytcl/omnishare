@@ -594,3 +594,35 @@ test("退出登录后会话失效", async () => {
   const list = await state.bob.json("GET", "/api/files");
   assert.equal(list.status, 401);
 });
+
+test("上传暂停（服务端 hold）与后台任务 job 锁", async () => {
+  const buf = crypto.randomBytes(900 * 1024); // 站点分块 256KB → 4 个分块
+  const init = await state.admin.json("POST", "/api/uploads", { name: "hold-test.bin", size: buf.length, mime: "application/octet-stream" });
+  assert.equal(init.status, 201, JSON.stringify(init.data));
+  const up = init.data.upload;
+  assert.equal(up.chunkSize, 262144);
+  assert.equal(up.totalChunks, 4);
+  const slice = (idx) => buf.subarray(idx * up.chunkSize, Math.min(buf.length, (idx + 1) * up.chunkSize));
+  const put = (idx) => state.admin("PUT", `/api/uploads/${up.id}/chunks/${idx}`, slice(idx), { "content-type": "application/octet-stream" });
+  assert.equal((await put(0)).status, 200);
+  // 暂停：分块被拒绝 409
+  assert.equal((await state.admin.json("POST", `/api/uploads/${up.id}/hold`)).status, 200);
+  assert.equal((await put(1)).status, 409);
+  // 继续：不带 job 解除暂停后恢复正常
+  assert.equal((await state.admin.json("DELETE", `/api/uploads/${up.id}/hold`)).status, 200);
+  for (let i = 1; i < up.totalChunks; i++) assert.equal((await put(i)).status, 200);
+  // 带 job 解除暂停：旧任务的分块 409、新任务的分块 200、页面内 XHR（不带 job）仍允许
+  const initJ = await state.admin.json("POST", "/api/uploads", { name: "job-lock.bin", size: buf.length, mime: "application/octet-stream" });
+  const upJ = initJ.data.upload;
+  assert.equal((await state.admin.json("DELETE", `/api/uploads/${upJ.id}/hold?job=jobNew`)).status, 200);
+  const oldJob = await state.admin.json("PUT", `/api/uploads/${upJ.id}/chunks/0?job=jobOld`, slice(0), { "content-type": "application/octet-stream" });
+  assert.equal(oldJob.status, 409);
+  const newJob = await state.admin.json("PUT", `/api/uploads/${upJ.id}/chunks/0?job=jobNew`, slice(0), { "content-type": "application/octet-stream" });
+  assert.equal(newJob.status, 200);
+  const xhr = await state.admin.json("PUT", `/api/uploads/${upJ.id}/chunks/1`, slice(1), { "content-type": "application/octet-stream" });
+  assert.equal(xhr.status, 200);
+  await state.admin.json("DELETE", `/api/uploads/${upJ.id}`);
+  const done = await state.admin.json("POST", `/api/uploads/${up.id}/complete`);
+  assert.equal(done.status, 201, JSON.stringify(done.data));
+  assert.equal(done.data.file.size, buf.length);
+});

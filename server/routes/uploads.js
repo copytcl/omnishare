@@ -16,6 +16,11 @@ import { TMP_DIR, STALE_UPLOAD_HOURS } from "../config.js";
 const router = Router();
 router.use(requireAuth);
 
+// 被暂停的上传（进程内状态）：暂停期间分块请求返回 409，浏览器后台上传任务会自然结束（不依赖 bf.abort()）
+const heldUploads = new Set();
+// 每个上传只认最后一次解除暂停后启动的后台任务（job 标识通过分块 URL 的 ?job= 传入），旧任务的分块一律 409
+const uploadJobs = new Map();
+
 async function ownUpload(req, id) {
   const row = await db.prepare("SELECT * FROM uploads WHERE id = ? AND owner_id = ?").get(String(id), req.user.id);
   if (!row) throw new HttpError(404, "上传任务不存在或已完成");
@@ -101,6 +106,10 @@ router.get("/:id", wrap(async (req, res) => {
 // 上传单个分块：请求体为原始二进制，流式落盘，不占内存
 router.put("/:id/chunks/:index", wrap(async (req, res) => {
   const upload = await ownUpload(req, req.params.id);
+  if (heldUploads.has(upload.id)) throw new HttpError(409, "上传已暂停");
+  const allowedJob = uploadJobs.get(upload.id);
+  const reqJob = req.query.job ? String(req.query.job) : "";
+  if (allowedJob && reqJob && reqJob !== allowedJob) throw new HttpError(409, "该后台上传任务已失效");
   const index = Number(req.params.index);
   if (!Number.isInteger(index) || index < 0 || index >= upload.total_chunks) throw new HttpError(400, "分块序号超出范围");
   if (!Number.isFinite(Number(req.headers["content-length"])) && req.headers["content-length"] !== undefined) {
@@ -199,6 +208,8 @@ router.post("/:id/complete", wrap(async (req, res) => {
   await db.prepare("INSERT INTO files (id, owner_id, name, mime, size, storage_key, sha256, kind, created_at, updated_at, folder_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(fileId, req.user.id, upload.name, upload.mime, upload.size, storageKey, sha256, kindOf(upload.name, upload.mime), now, now, folderId);
   await db.prepare("DELETE FROM uploads WHERE id = ?").run(upload.id);
+  heldUploads.delete(upload.id);
+  uploadJobs.delete(upload.id);
   fs.rmSync(dir, { recursive: true, force: true });
   audit(req.user.id, "file.upload", `上传文件：${upload.name}（${formatBytes(upload.size)}）`, clientIp(req));
 
@@ -208,8 +219,26 @@ router.post("/:id/complete", wrap(async (req, res) => {
 
 router.delete("/:id", wrap(async (req, res) => {
   const upload = await ownUpload(req, req.params.id);
+  heldUploads.delete(upload.id);
+  uploadJobs.delete(upload.id);
   fs.rmSync(uploadTmpDir(upload.id), { recursive: true, force: true });
   await db.prepare("DELETE FROM uploads WHERE id = ?").run(upload.id);
+  res.json({ ok: true });
+}));
+
+// 暂停 / 继续：暂停后该上传的分块请求返回 409，浏览器后台任务随之结束
+router.post("/:id/hold", wrap(async (req, res) => {
+  const upload = await ownUpload(req, req.params.id);
+  heldUploads.add(upload.id);
+  res.json({ ok: true });
+}));
+
+router.delete("/:id/hold", wrap(async (req, res) => {
+  const upload = await ownUpload(req, req.params.id);
+  heldUploads.delete(upload.id);
+  // 带 ?job=xxx：后续只接受这个后台任务的分块（之前没来得及停下的旧任务会收到 409）
+  const job = req.query.job ? String(req.query.job) : "";
+  if (job) uploadJobs.set(upload.id, job);
   res.json({ ok: true });
 }));
 
@@ -218,6 +247,8 @@ export async function cleanupStaleUploads() {
   const cutoff = new Date(Date.now() - STALE_UPLOAD_HOURS * 3600_000).toISOString();
   const rows = await db.prepare("SELECT id FROM uploads WHERE updated_at < ?").all(cutoff);
   for (const r of rows) {
+    heldUploads.delete(r.id);
+    uploadJobs.delete(r.id);
     fs.rmSync(uploadTmpDir(r.id), { recursive: true, force: true });
     await db.prepare("DELETE FROM uploads WHERE id = ?").run(r.id);
   }
