@@ -1045,13 +1045,116 @@
       if (renderTimer) return;
       renderTimer = setTimeout(() => { renderTimer = null; renderUploadsPanel(); }, 120);
     }
+    function chunkBytesOf(e, i) { return i === e.totalChunks - 1 ? e.size - e.chunkSize * (e.totalChunks - 1) : e.chunkSize; }
+    function receivedBytesOf(e) { let done = 0; for (const i of e.uploaded) done += chunkBytesOf(e, i); return done; }
     function bytesDone(e) {
-      let done = 0;
-      for (const i of e.uploaded) done += i === e.totalChunks - 1 ? e.size - e.chunkSize * (e.totalChunks - 1) : e.chunkSize;
+      if (e.mode === "bg") return Math.min(e.size, (e.baseBytes || 0) + (e.bgLoaded || 0));
+      let done = receivedBytesOf(e);
       for (const v of e.inflight.values()) done += v;
       return Math.min(done, e.size);
     }
     function pctOf(e) { return e.size > 0 ? Math.min(100, (bytesDone(e) / e.size) * 100) : 0; }
+
+    // ---------- 后台上传（Service Worker Background Fetch）：交给浏览器传输，切 App / 锁屏也会继续 ----------
+    let bgRegPromise = null;
+    function getBgReg() {
+      if (!("serviceWorker" in navigator)) return Promise.resolve(null);
+      if (!bgRegPromise) bgRegPromise = navigator.serviceWorker.ready.then((reg) => {
+        const ok = !!(reg && reg.backgroundFetch);
+        window.__osBgSupported = ok;
+        scheduleRender();
+        return ok ? reg : null;
+      }).catch(() => { window.__osBgSupported = false; return null; });
+      return bgRegPromise;
+    }
+    function withTimeout(p, ms) { return Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]); }
+
+    async function pump(e) {
+      if (e.status !== "uploading" || !e.file) return;
+      const reg = await withTimeout(getBgReg(), 3000);
+      if (e.status !== "uploading" || !e.file) return;
+      if (reg && reg.backgroundFetch) return startBackgroundFetch(e, reg);
+      return runEntry(e);
+    }
+
+    async function startBackgroundFetch(e, reg) {
+      if (e.status !== "uploading" || !e.file) return;
+      const reqs = [];
+      for (let i = 0; i < e.totalChunks; i++) {
+        if (e.uploaded.has(i)) continue;
+        const start = i * e.chunkSize, end = Math.min(e.size, start + e.chunkSize);
+        reqs.push(new Request("/api/uploads/" + e.uploadId + "/chunks/" + i, {
+          method: "PUT", body: e.file.slice(start, end), credentials: "include",
+          headers: { "Content-Type": "application/octet-stream" },
+        }));
+      }
+      if (!reqs.length) { return runEntry(e); }
+      e.mode = "bg"; e.baseBytes = receivedBytesOf(e); e.bgLoaded = 0;
+      try {
+        const id = "omni-" + e.uploadId + "-" + Math.random().toString(36).slice(2, 7);
+        const bf = await reg.backgroundFetch.fetch(id, reqs, {
+          title: "上传 " + e.name,
+          icons: [{ src: "/static/favicon.svg", sizes: "any", type: "image/svg+xml" }],
+        });
+        e.bg = bf;
+        if (e.status !== "uploading") { try { bf.abort(); } catch (err) {} return; } // 注册过程中被暂停/取消
+        const onProgress = () => { if (e.bg === bf) { e.bgLoaded = bf.uploaded || 0; scheduleRender(); } };
+        bf.addEventListener("progress", onProgress);
+        onProgress();
+      } catch (err) {
+        // 浏览器不支持 / 配额不足 / 无法保存请求体：退回页面内分块上传
+        e.mode = ""; e.bg = null;
+        if (e.status === "uploading") runEntry(e);
+      }
+    }
+
+    async function attachRunningBackground() {
+      try {
+        const reg = await withTimeout(getBgReg(), 3000);
+        if (!reg || !reg.backgroundFetch) return;
+        const ids = await reg.backgroundFetch.getIds();
+        for (const id of ids) {
+          if (!String(id).startsWith("omni-")) continue;
+          const uploadId = String(id).split("-")[1];
+          const bf = await reg.backgroundFetch.get(id);
+          if (!bf) continue;
+          const e = entries.find((x) => x.uploadId === uploadId);
+          if (!e || e.status === "done") continue;
+          e.mode = "bg"; e.status = "uploading"; e.error = ""; e.speed = 0; e.bg = bf;
+          e.baseBytes = receivedBytesOf(e); e.bgLoaded = bf.uploaded || 0;
+          bf.addEventListener("progress", () => { if (e.bg === bf) { e.bgLoaded = bf.uploaded || 0; scheduleRender(); } });
+          scheduleRender();
+        }
+      } catch (err) {}
+    }
+
+    function onBgMessage(d) {
+      if (!d || !d.uploadId || String(d.type || "").indexOf("bg-upload-") !== 0) return;
+      const e = entries.find((x) => x.uploadId === d.uploadId) || null;
+      if (d.type === "bg-upload-complete") {
+        if (!d.ok) {
+          if (e) { e.status = "error"; e.error = d.error || "合并失败"; e.mode = ""; e.bg = null; e.speed = 0; scheduleRender(); }
+          toast("上传失败：" + (d.error || "合并失败"), "error");
+          return;
+        }
+        const file = d.file || {};
+        if (e) {
+          e.status = "done"; e.result = file; e.mode = ""; e.bg = null; e.speed = 0; scheduleRender();
+          setTimeout(() => { const j = entries.indexOf(e); if (j >= 0 && e.status === "done") { entries.splice(j, 1); scheduleRender(); } }, 2600);
+        }
+        toast("「" + (file.name || (e && e.name) || "文件") + "」上传完成", "ok");
+        refreshAfterMutation();
+      } else if (d.type === "bg-upload-fail") {
+        if (e && (e.status === "uploading" || e.status === "init")) {
+          e.status = "error"; e.error = "后台上传中断，点重试可从断点继续"; e.mode = ""; e.bg = null; e.speed = 0; scheduleRender();
+          toast("「" + e.name + "」后台上传中断，可点重试继续", "error");
+        }
+      }
+    }
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", (ev) => onBgMessage(ev.data));
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
 
     async function initEntry(e) {
       try {
@@ -1059,7 +1162,7 @@
         if (e.status === "cancelled") { api("DELETE", "/api/uploads/" + res.upload.id).catch(() => {}); return; }
         e.uploadId = res.upload.id; e.chunkSize = res.upload.chunkSize; e.totalChunks = res.upload.totalChunks;
         e.uploaded = new Set(res.upload.received || []);
-        if (e.status === "init" || e.status === "error") { e.status = "uploading"; e.error = ""; runEntry(e); }
+        if (e.status === "init" || e.status === "error") { e.status = "uploading"; e.error = ""; pump(e); }
         scheduleRender();
       } catch (err) {
         if (e.status === "cancelled") return;
@@ -1114,7 +1217,9 @@
         }
       } catch (err) {
         if (e.status !== "paused" && e.status !== "cancelled") {
-          e.status = "error"; e.error = err.message || "上传失败"; e.speed = 0; scheduleRender();
+          e.status = "error"; e.error = err.message || "上传失败"; e.speed = 0;
+          if (document.hidden) e.wasHidden = true;
+          scheduleRender();
           if (e.error !== "已暂停") toast("上传失败：" + e.error, "error");
         }
       } finally {
@@ -1128,7 +1233,7 @@
         if (!file.size) { toast("「" + file.name + "」是空文件，已跳过", "error"); continue; }
         // 队列里有同名同大小的待续传任务：直接把文件接上继续传，不另开新任务
         const pending = entries.find((x) => x.status === "needs-file" && !x.file && x.name === file.name && x.size === file.size);
-        if (pending) { pending.file = file; pending.status = "uploading"; pending.error = ""; pending.speed = 0; added++; runEntry(pending); continue; }
+        if (pending) { pending.file = file; pending.status = "uploading"; pending.error = ""; pending.speed = 0; added++; pump(pending); continue; }
         const e = { key: "u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), name: file.name, size: file.size, mime: file.type || "", file: file, folderId: targetFolder, uploadId: null, chunkSize: 0, totalChunks: 0, uploaded: new Set(), inflight: new Map(), xhrs: new Map(), status: "init", error: "", speed: 0 };
         entries.push(e); added++;
         initEntry(e);
@@ -1139,16 +1244,19 @@
     function pause(e) {
       if (!e || e.status !== "uploading") return;
       e.status = "paused"; e.speed = 0;
+      if (e.bg) { const b = e.bg; e.bg = null; try { b.abort(); } catch (err) {} }
       for (const xhr of e.xhrs.values()) { try { xhr.abort(); } catch (err) {} }
       e.xhrs.clear(); e.inflight.clear(); scheduleRender();
     }
     function resume(e) {
       if (!e || e.status !== "paused") return;
+      if (e.mode === "bg" || e.bg) { e.mode = ""; e.bg = null; e.status = "uploading"; retry(e); return; }
       e.status = "uploading"; e.error = ""; scheduleRender(); runEntry(e);
     }
     function cancel(e) {
       if (!e) return;
       e.status = "cancelled";
+      if (e.bg) { const b = e.bg; e.bg = null; try { b.abort(); } catch (err) {} }
       for (const xhr of e.xhrs.values()) { try { xhr.abort(); } catch (err) {} }
       e.xhrs.clear(); e.inflight.clear();
       if (e.uploadId) api("DELETE", "/api/uploads/" + e.uploadId, null, { authRedirect: false }).catch(() => {});
@@ -1164,7 +1272,7 @@
       } catch (err) {
         e.uploadId = null; e.uploaded = new Set(); e.status = "init"; e.error = ""; scheduleRender(); initEntry(e); return;
       }
-      e.error = ""; e.status = "uploading"; scheduleRender(); runEntry(e);
+      e.mode = ""; e.error = ""; e.status = "uploading"; scheduleRender(); pump(e);
     }
     function chooseFile(e) {
       if (!e) return;
@@ -1175,7 +1283,7 @@
         const file = input.files && input.files[0]; input.remove();
         if (!file) return;
         if (file.size !== e.size) { toast("文件大小不一致（需要 " + fmtSize(e.size) + "），无法续传", "error"); return; }
-        e.file = file; e.status = "uploading"; e.error = ""; e.speed = 0; scheduleRender(); runEntry(e);
+        e.file = file; e.status = "uploading"; e.error = ""; e.speed = 0; scheduleRender(); pump(e);
       });
       input.click();
     }
@@ -1191,6 +1299,7 @@
         }
         if (added) scheduleRender();
       } catch (e) {}
+      await attachRunningBackground();
     }
     function renderUploadsPanel() {
       const panel = document.getElementById("uploads-panel");
@@ -1202,7 +1311,7 @@
         const done = bytesDone(e);
         let statusText = "", cls = "";
         if (e.status === "uploading") {
-          statusText = fmtSize(done) + " / " + fmtSize(e.size) + " · " + pct.toFixed(0) + "%" + (e.speed > 0 ? " · " + fmtSize(e.speed) + "/s · 剩余 " + fmtDuration((e.size - done) / e.speed) : "");
+          statusText = fmtSize(done) + " / " + fmtSize(e.size) + " · " + pct.toFixed(0) + "%" + (e.speed > 0 ? " · " + fmtSize(e.speed) + "/s · 剩余 " + fmtDuration((e.size - done) / e.speed) : "") + (e.mode === "bg" ? " · 后台上传" : "");
         } else if (e.status === "paused") { statusText = "已暂停 · " + pct.toFixed(0) + "%"; cls = "paused"; }
         else if (e.status === "merging") statusText = "正在合并分块…";
         else if (e.status === "done") { statusText = "上传完成"; cls = "ok"; }
@@ -1221,7 +1330,10 @@
           '<div class="upload-name-line"><span class="upload-name" title="' + esc(e.name) + '">' + esc(e.name) + '</span><span class="upload-status ' + cls + '">' + esc(statusText) + "</span></div>" +
           '<div class="upload-bar"><i style="width:' + pct.toFixed(1) + '%"></i></div></div><div class="upload-btns">' + btns + "</div></div>";
       }).join("");
-      panel.innerHTML = '<div class="uploads-title">' + icon("upload") + ' 上传任务 <span style="font-weight:400;color:var(--faint)">· 切到后台可继续上传 · 关闭页面后重新选择原文件可续传</span></div>' + rows;
+      const hint = window.__osBgSupported === false
+        ? "当前浏览器不支持后台上传，切到其他应用可能暂停，回来会自动续传；用 Chrome / Edge 打开可切后台、锁屏上传"
+        : "切到后台 / 锁屏也会继续上传 · 关闭页面后重新选择原文件可续传";
+      panel.innerHTML = '<div class="uploads-title">' + icon("upload") + ' 上传任务 <span style="font-weight:400;color:var(--faint)">· ' + hint + "</span></div>" + rows;
     }
     function byKey(key) { return entries.find((e) => e.key === key) || null; }
     function remove(e) {
@@ -1251,6 +1363,8 @@
       if (!document.hidden) {
         // 从后台回来：屏幕重新常亮，并立即刷新一次进度显示
         for (const e of entries) { if (e.status === "uploading") { e._lastT = 0; } }
+        // 浏览器不支持后台上传时，切后台可能把 XHR 掐断 → 回到页面自动从断点续传
+        for (const e of entries) { if (e.status === "error" && e.wasHidden) { e.wasHidden = false; retry(e); } }
         scheduleRender();
       }
       syncWakeLock();

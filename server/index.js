@@ -72,6 +72,14 @@ app.use("/static", express.static(path.join(ROOT, "public", "assets"), {
   setHeaders: (res) => { res.setHeader("Cache-Control", "no-cache"); },
 }));
 app.get("/favicon.ico", (req, res) => res.sendFile(path.join(ROOT, "public", "assets", "favicon.svg")));
+// Service Worker：必须挂在根路径才能拿到整站作用域；用于后台上传（Background Fetch）
+const SW_JS = fs.readFileSync(path.join(ROOT, "public", "sw.js"), "utf8").replaceAll("__V__", VERSION);
+app.get("/sw.js", (req, res) => {
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Service-Worker-Allowed", "/");
+  res.setHeader("Content-Type", "text/javascript; charset=utf-8");
+  res.send(SW_JS);
+});
 app.get("/", (req, res) => {
   res.setHeader("Cache-Control", "no-cache");
   res.type("html").send(INDEX_HTML);

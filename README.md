@@ -33,7 +33,8 @@
 - 拖拽到页面任意位置上传，或点击「上传文件」；多文件队列、实时进度 / 速度 / 剩余时间
 - **分块上传 + 断点续传**：默认 4 MB 分块、浏览器端 3 块并发；支持暂停 / 继续 / 取消 / 重试
 - **关闭或刷新页面后续传**：重新打开后上传任务会留在队列里，点击「选择文件继续」并选中原文件即可从已完成的分块继续（服务端按分块落盘，已收到的块不会重传）；也可以直接用上传按钮重新选择同一个文件，会自动接到这条待续传任务上继续传
-- **后台上传**：上传期间用 Screen Wake Lock 保持屏幕常亮（关闭标签或离开页面时自动释放）；切到其他应用时页面保持运行，上传继续在后台进行；不支持 Screen Wake Lock 的浏览器自动忽略
+- **后台上传（Background Fetch）**：在支持 Background Fetch 的浏览器（Chrome / Edge / Opera / 三星浏览器，Android 74+）里，上传分块交给浏览器的 Service Worker 后台任务传输——切到其他应用、锁屏都继续传，关掉页面也会传完（系统通知栏显示进度），传完由 Service Worker 自动调用合并接口；重新打开页面时正在进行的后台任务会自动接回队列显示进度
+- **不支持后台上传的浏览器**：退回页面内分块上传；上传期间用 Screen Wake Lock 保持屏幕常亮（离开页面自动释放）；切到后台被系统掐断时，回到页面自动从断点续传
 - 单文件默认上限 2 GB（管理后台可调 1 MB–100 GB）；上传大小校验、配额校验、SHA-256 落库
 - 下载支持 HTTP `Range`（拖动进度条 / 断点下载）、`HEAD`、RFC 5987 中文文件名、按类型设置安全响应头（HTML/SVG 等走 `Content-Security-Policy: sandbox`）
 - **文件存储可选本地磁盘或 S3 兼容对象存储**：设置 `S3_*` 环境变量后，文件本体改存 S3 桶（Prisma Object Store / MinIO / R2 / AWS S3），上传 / Range 预览 / 下载 / ZIP 打包 / 删除全部走对象存储
@@ -403,6 +404,7 @@ omnishare/
 │   └── routes/             # auth / uploads / files / folders / shares / public / admin / stats / tokens
 ├── public/
 │   ├── index.html          # SPA 外壳
+│   ├── sw.js               # Service Worker（只处理后台上传 Background Fetch 事件，由 /sw.js 提供）
 │   └── assets/
 │       ├── app.js          # 单页应用（登录、文件、上传队列、预览弹窗、分享、设置、管理后台）
 │       ├── app.css         # 设计系统（深 / 浅主题、响应式）

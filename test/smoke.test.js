@@ -545,6 +545,12 @@ test("页面与静态资源", async () => {
     const r = await state.anon("GET", p);
     assert.equal(r.status, 200, p + " 应可访问");
   }
+  const sw = await state.anon("GET", "/sw.js");
+  assert.equal(sw.status, 200);
+  assert.match(sw.headers.get("content-type") || "", /javascript/);
+  const swText = await sw.text();
+  assert.match(swText, /backgroundfetchsuccess/);
+  assert.match(swText, /\/api\/uploads\//);
   for (const p of ["/vendor/qrcode.js", "/vendor/jszip.js", "/vendor/marked.js", "/vendor/purify.js", "/vendor/hljs.js"]) {
     const r = await state.anon("GET", p);
     assert.equal(r.status, 200, p + " 应可访问");

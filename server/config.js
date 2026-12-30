@@ -125,7 +125,7 @@ export const SESSION_DAYS = 30;
 export const SHARE_UNLOCK_DAYS = 7;
 export const TRASH_RETENTION_DAYS = 30;
 export const STALE_UPLOAD_HOURS = 24;
-export const VERSION = "1.1.5";
+export const VERSION = "1.2.0";
 
 for (const dir of [DATA_DIR, FILES_DIR, TMP_DIR]) {
   fs.mkdirSync(dir, { recursive: true });
