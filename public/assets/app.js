@@ -1126,6 +1126,9 @@
       const targetFolder = (S.view === "files" && !S.query.q) ? (S.folderId || null) : null;
       for (const file of files) {
         if (!file.size) { toast("「" + file.name + "」是空文件，已跳过", "error"); continue; }
+        // 队列里有同名同大小的待续传任务：直接把文件接上继续传，不另开新任务
+        const pending = entries.find((x) => x.status === "needs-file" && !x.file && x.name === file.name && x.size === file.size);
+        if (pending) { pending.file = file; pending.status = "uploading"; pending.error = ""; pending.speed = 0; added++; runEntry(pending); continue; }
         const e = { key: "u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), name: file.name, size: file.size, mime: file.type || "", file: file, folderId: targetFolder, uploadId: null, chunkSize: 0, totalChunks: 0, uploaded: new Set(), inflight: new Map(), xhrs: new Map(), status: "init", error: "", speed: 0 };
         entries.push(e); added++;
         initEntry(e);
@@ -1218,7 +1221,7 @@
           '<div class="upload-name-line"><span class="upload-name" title="' + esc(e.name) + '">' + esc(e.name) + '</span><span class="upload-status ' + cls + '">' + esc(statusText) + "</span></div>" +
           '<div class="upload-bar"><i style="width:' + pct.toFixed(1) + '%"></i></div></div><div class="upload-btns">' + btns + "</div></div>";
       }).join("");
-      panel.innerHTML = '<div class="uploads-title">' + icon("upload") + ' 上传任务 <span style="font-weight:400;color:var(--faint)">· 关闭页面后重新选择原文件仍可续传</span></div>' + rows;
+      panel.innerHTML = '<div class="uploads-title">' + icon("upload") + ' 上传任务 <span style="font-weight:400;color:var(--faint)">· 切到后台可继续上传 · 关闭页面后重新选择原文件可续传</span></div>' + rows;
     }
     function byKey(key) { return entries.find((e) => e.key === key) || null; }
     function remove(e) {
@@ -1228,8 +1231,38 @@
       scheduleRender();
     }
 
+    // ---------- 上传期间保持屏幕常亮（Screen Wake Lock，不支持的浏览器自动忽略）----------
+    let wakeLock = null;
+    async function syncWakeLock() {
+      const active = entries.some((e) => e.status === "uploading" || e.status === "init" || e.status === "merging");
+      try {
+        if (active && !document.hidden && navigator.wakeLock && navigator.wakeLock.request) {
+          if (!wakeLock) {
+            wakeLock = await navigator.wakeLock.request("screen");
+            wakeLock.addEventListener("release", () => { wakeLock = null; });
+          }
+        } else if (wakeLock) {
+          const w = wakeLock; wakeLock = null;
+          try { await w.release(); } catch (err) {}
+        }
+      } catch (err) { wakeLock = null; }
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) {
+        // 从后台回来：屏幕重新常亮，并立即刷新一次进度显示
+        for (const e of entries) { if (e.status === "uploading") { e._lastT = 0; } }
+        scheduleRender();
+      }
+      syncWakeLock();
+    });
+    window.addEventListener("beforeunload", (ev) => {
+      if (entries.some((e) => e.status === "uploading" || e.status === "init" || e.status === "merging")) {
+        ev.preventDefault(); ev.returnValue = "";
+      }
+    });
     // 每秒刷新一次速度与进度显示
     setInterval(() => {
+      syncWakeLock();
       const now = performance.now();
       let active = false;
       for (const e of entries) {
