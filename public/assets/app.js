@@ -109,13 +109,6 @@
     let out = ""; for (let i = 0; i < 8; i++) out += chars[buf[i] % chars.length];
     return out;
   }
-  function downloadBlob(blob, filename) {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a"); a.href = url; a.download = filename || "download";
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
-  }
-
   // ---------- 全局状态 ----------
   const S = {
     me: null, site: { name: "OmniShare", allowRegistration: false, inviteRequired: false, trashRetentionDays: 30 },
@@ -708,11 +701,12 @@
     });
     const zone = $("#bulk-zone"); if (zone) zone.innerHTML = bulkBarHtml();
   }
-  function triggerDownload(f) {
+  function triggerUrlDownload(url, filename) {
     const a = document.createElement("a");
-    a.href = "/api/files/" + f.id + "/download"; a.download = f.name || "download";
+    a.href = url; a.download = filename || "download";
     document.body.appendChild(a); a.click(); a.remove();
   }
+  function triggerDownload(f) { triggerUrlDownload("/api/files/" + f.id + "/download", f.name || "download"); }
   async function toggleStar(f) {
     const res = await api("PATCH", "/api/files/" + f.id, { starred: !f.starred });
     f.starred = res.file.starred;
@@ -946,16 +940,11 @@
     ]);
   }
   async function downloadZip(ids) {
-    toast("正在打包，请稍候…", "info");
-    const res = await fetch("/api/files/zip", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: ids }), credentials: "same-origin" });
-    if (!res.ok) {
-      let msg = "打包失败"; try { msg = (await res.json()).error || msg; } catch (e) {}
-      throw new Error(msg);
-    }
-    const blob = await res.blob();
+    // 先换一次性票据，再交给浏览器原生下载（下载管理器接管，切到后台 / 锁屏充电也会继续下，页面关了也能下完）
+    const res = await api("POST", "/api/files/zip-ticket", { ids: ids });
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
-    downloadBlob(blob, "omnishare-" + stamp + ".zip");
-    toast("打包完成，已开始下载", "ok");
+    triggerUrlDownload("/api/files/zip?ticket=" + encodeURIComponent(res.ticket), "omnishare-" + stamp + ".zip");
+    toast("压缩包开始下载，切到后台也会继续", "ok");
   }
   async function handleBulk(action) {
     if (action === "clear") { S.selection.clear(); syncSelectionUI(); return; }

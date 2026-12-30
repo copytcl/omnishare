@@ -1,5 +1,6 @@
 // 文件管理：列表（含文件夹）、移动、复制、重命名、收藏、回收站、下载、批量 ZIP
 import fs from "node:fs";
+import crypto from "node:crypto";
 import { Router } from "express";
 import archiver from "archiver";
 import { db, quotaOf, usedBytesOf, audit } from "../db.js";
@@ -149,10 +150,7 @@ router.post("/batch", wrap(async (req, res) => {
 }));
 
 // ---------- 批量打包下载 ----------
-router.post("/zip", wrap(async (req, res) => {
-  const { ids } = req.body || {};
-  if (!Array.isArray(ids) || ids.length === 0) throw new HttpError(400, "未选择文件");
-  if (ids.length > 500) throw new HttpError(400, "一次最多打包 500 个文件");
+async function streamZip(req, res, ids) {
   const placeholders = ids.map(() => "?").join(",");
   const rows = await db.prepare(`SELECT * FROM files WHERE owner_id = ? AND deleted_at IS NULL AND id IN (${placeholders}) ORDER BY created_at`).all(req.user.id, ...ids.map(String));
   if (rows.length === 0) throw new HttpError(404, "没有可下载的文件");
@@ -187,6 +185,36 @@ router.post("/zip", wrap(async (req, res) => {
     }
   }
   archive.finalize();
+}
+
+router.post("/zip", wrap(async (req, res) => {
+  const { ids } = req.body || {};
+  if (!Array.isArray(ids) || ids.length === 0) throw new HttpError(400, "未选择文件");
+  if (ids.length > 500) throw new HttpError(400, "一次最多打包 500 个文件");
+  await streamZip(req, res, ids.map(String));
+}));
+
+// 打包下载票据：POST 换取下载地址，再由浏览器用原生 GET 下载（交给浏览器下载管理器，切后台 / 锁屏也会继续下）
+const zipTickets = new Map();
+const ZIP_TICKET_TTL_MS = 10 * 60 * 1000;
+function pruneZipTickets() { const now = Date.now(); for (const [k, v] of zipTickets) if (v.exp < now) zipTickets.delete(k); }
+
+router.post("/zip-ticket", wrap(async (req, res) => {
+  const { ids } = req.body || {};
+  if (!Array.isArray(ids) || ids.length === 0) throw new HttpError(400, "未选择文件");
+  if (ids.length > 500) throw new HttpError(400, "一次最多打包 500 个文件");
+  pruneZipTickets();
+  const ticket = crypto.randomBytes(18).toString("hex");
+  zipTickets.set(ticket, { userId: req.user.id, ids: ids.map(String), exp: Date.now() + ZIP_TICKET_TTL_MS });
+  res.status(201).json({ ticket, url: "/api/files/zip?ticket=" + ticket });
+}));
+
+router.get("/zip", wrap(async (req, res) => {
+  pruneZipTickets();
+  const rec = zipTickets.get(String(req.query.ticket || ""));
+  if (!rec || rec.exp < Date.now()) throw new HttpError(404, "打包下载链接已过期，请重新发起下载");
+  if (rec.userId !== req.user.id) throw new HttpError(403, "无权访问这个打包下载");
+  await streamZip(req, res, rec.ids);
 }));
 
 // ---------- 移动（文件 + 文件夹；targetId 为空表示根目录）----------

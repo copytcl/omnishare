@@ -326,6 +326,26 @@ test("回收站：软删除、恢复、批量与彻底删除", async () => {
   const zipBuf = Buffer.from(await zip.arrayBuffer());
   assert.equal(zipBuf.subarray(0, 2).toString(), "PK");
 
+  // 打包下载票据：POST 换票据 → 原生 GET 流式下载（浏览器下载管理器接管）
+  const tk = await state.admin.json("POST", "/api/files/zip-ticket", { ids: [state.mdFileId, state.bigFileId] });
+  assert.equal(tk.status, 201, JSON.stringify(tk.data));
+  assert.ok(tk.data.ticket && tk.data.url.includes("ticket="));
+  const zipByGet = await state.admin("GET", tk.data.url);
+  assert.equal(zipByGet.status, 200);
+  assert.match(zipByGet.headers.get("content-type"), /zip/);
+  assert.match(zipByGet.headers.get("content-disposition"), /attachment/);
+  const zipBuf2 = Buffer.from(await zipByGet.arrayBuffer());
+  assert.equal(zipBuf2.subarray(0, 2).toString(), "PK");
+  assert.ok(zipBuf2.length > 1000);
+  // 未登录不能使用票据；伪造票据 404
+  const tkAnon = await state.anon("GET", tk.data.url);
+  assert.equal(tkAnon.status, 401);
+  const tkBad = await state.admin.json("GET", "/api/files/zip?ticket=deadbeef");
+  assert.equal(tkBad.status, 404);
+  // 票据参数缺失
+  const tkNone = await state.admin.json("GET", "/api/files/zip");
+  assert.equal(tkNone.status, 404);
+
   // 批量移入回收站 → 批量彻底删除
   const batchTrash = await state.admin.json("POST", "/api/files/batch", { action: "trash", ids: [state.mdFileId] });
   assert.equal(batchTrash.status, 200);
