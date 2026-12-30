@@ -148,7 +148,7 @@ npm run seed     # 之后再 npm start
 ```bash
 npm start        # 启动服务
 npm run dev      # 开发模式（node --watch，改代码自动重启）
-npm test         # 运行 API 冒烟测试（21 个用例：14 组本地存储 + 7 组 S3 模拟，使用临时数据目录）
+npm test         # 运行全部自动测试（31 个用例：14 组冒烟 + 7 组 S3 模拟 + 8 组文件夹 + 2 组平台变量识别，使用临时数据目录）
 npm run seed     # 生成演示数据（幂等：已存在则跳过）
 ```
 
@@ -193,43 +193,14 @@ location / {
 Prisma Compute 免费档就能跑（每月 100 万次请求、360 GB·小时内存、4 个活跃 vCPU·小时、10 GB 出站流量），全程在网页上点鼠标即可：
 
 1. 把仓库推送到 GitHub（本仓库）；打开 <https://console.prisma.io> → **New Project** → 选择这个仓库（Prisma Builds，默认 `npm ci` + `npm start`，无需改构建命令）。
-2. 在 **Variables** 里按下面这张表填写（Prisma 要求变量值非空）。**不需要填 `HOST`**：Prisma Compute 会由平台给实例注入 `HOST=0.0.0.0`，程序不设置 `HOST` 时也默认监听 `0.0.0.0`；而且 Console 表单不允许把 `HOST` 填成 `0.0.0.0`（会红字提示 `Points to your own machine. Not saved.`），所以 `.env.example` 已把 `HOST` 注释掉，Variables 列表里不会再出现这一行：
+2. **不需要填写任何变量**。Prisma Compute 会给每个服务自动注入一组 `COMPOSER_<服务名>_*` 资源变量：平台自动开通的 Prisma Postgres 连接串（`_DB_URL`）、Object Store 的端点 / 桶 / 密钥（`_STORE_URL`、`_STORE_BUCKET`、`_STORE_ACCESSKEYID`、`_STORE_SECRETACCESSKEY`）、监听端口（`_PORT`）和访问地址（`_ORIGIN`）。OmniShare 1.1.2 起会自动识别这组变量并**零配置**启用：元数据存 Prisma Postgres、文件本体存 Object Store、数据目录自动落到系统临时目录、默认信任反向代理且 Cookie 只走 HTTPS——和其他 Prisma 模板项目一样，连上仓库直接部署就行。
+3. 点 **Deploy**，等状态变成 Live，打开分配的 `*.prisma.build` 域名按引导创建管理员即可。
 
-| 变量 | 填什么 | 说明 |
-| --- | --- | --- |
-| `PORT` | `3000` | 应用监听端口（平台通过 `PORT` 注入，本应用会读取它） |
-| `DATA_DIR` | `/tmp/omnishare` | 数据目录（数据库、文件、临时分块）；**平台没有持久磁盘，见下方限制** |
-| `MAX_UPLOAD_MB` | `100` | 单文件上限 100 MB，够用且省空间 |
-| `DEFAULT_QUOTA_MB` | `1024` | 新用户默认配额 1 GB（`0` = 不限） |
-| `CHUNK_SIZE_MB` | `4` | 分块大小 4 MB |
-| `TRUST_PROXY` | `1` | 平台在前面有反向代理，需要读真实 IP 和 HTTPS 协议 |
-| `COOKIE_SECURE` | `1` | 站点是 HTTPS，登录 Cookie 只走加密连接 |
+> **手动变量仍然优先**：`DATABASE_URL`、`S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`、`PORT`、`DATA_DIR`、`TRUST_PROXY`、`COOKIE_SECURE` 只要手动设置了就用你填的值（接自己的外部数据库 / 桶时用；旧版部署时手填过变量的继续有效，不用改）。单文件上限 `MAX_UPLOAD_MB`、默认配额 `DEFAULT_QUOTA_MB`、分块大小 `CHUNK_SIZE_MB` 这些没有平台默认值的项，想调再填。
 
-3. **（推荐）把文件存进 Prisma 桶存储（Object Store / S3）**：在 Prisma Console 的项目里新建一个 Bucket → 为它 **Mint access key**（角色选 `read_write`，`secretAccessKey` 只显示一次，立即保存）→ 把返回的 4 个值加到 Variables 里：
-
-| 变量 | 填什么 |
-| --- | --- |
-| `S3_ENDPOINT` | 创建密钥时返回的 `endpoint` |
-| `S3_BUCKET` | 创建密钥时返回的 `bucketName` |
-| `S3_ACCESS_KEY_ID` | 创建密钥时返回的 `accessKeyId` |
-| `S3_SECRET_ACCESS_KEY` | 创建密钥时返回的 `secretAccessKey`（只显示一次） |
-| `S3_PREFIX` | 可填 `omnishare`（桶内对象前缀，可选） |
-
-   把这 5 个变量和上面表格里的 7 个一起填进同一个 Variables 列表即可；不建桶、不填 `S3_*` 也能跑（文件存实例本地，重新部署会丢）。
-
-4. **（强烈推荐）把元数据库换成 Prisma Postgres**：在 Prisma Console 里给项目创建一个 **Prisma Postgres** 数据库 → 在该数据库页面点 **Connect to your database** → 点 **Generate new connection string** → 复制 `postgres://` 开头的那一条（**Pooled** 或 **Direct** 都可以，二者都带 `?sslmode=require`）→ 在 Variables 里加一行：
-
-| 变量 | 填什么 |
-| --- | --- |
-| `DATABASE_URL` | `postgres://...` 开头的连接串（整条原样粘贴，含 `?sslmode=require`） |
-
-   设置 `DATABASE_URL` 后，账号、会话、文件记录、分享链接、审计日志等元数据全部存进 Prisma Postgres，首次启动自动建表，**重新部署不会再丢**。注意不要填成 `prisma+postgres://` 开头的 Accelerate 串（本程序用标准 PostgreSQL 协议直连，启动时会给出明确提示）。
-
-5. 点 **Deploy**，等状态变成 Live，打开分配的 `*.prisma.build` 域名按引导创建管理员即可。
-
-> **关于持久化**：Prisma Compute 没有持久文件系统（官方文档明确说明）。同时配置 `S3_*`（文件本体）和 `DATABASE_URL`（元数据）后，整个站点**重新部署不丢任何数据**；只有临时分块目录 `/tmp/omnishare` 在部署期间是临时的。如果只配了 S3 没配 `DATABASE_URL`，SQLite 数据库（账号、分享记录等）仍在 `/tmp/omnishare`，重新部署会重置。
+> **关于持久化**：Prisma Compute 没有持久文件系统（官方文档明确说明）。零配置模式下元数据在平台自带的 Prisma Postgres、文件本体在 Object Store，整个站点**重新部署不丢任何数据**；只有临时分块目录在部署期间是临时的。
 >
-> 兼容性：Prisma Compute 的运行时是 Bun（不是 Node）。本项目已做兼容：`server/db.js` 在 `node:sqlite` 不可用时自动回退到 `bun:sqlite`（配置 `DATABASE_URL` 时用纯 JS 的 `pg` 驱动，Node 和 Bun 通用）；已用 Bun 1.3.3 跑通全部 21 组测试（本地存储 14 组 + S3 模拟 7 组），并用真实 PostgreSQL 跑通全部 21 组用例。
+> 兼容性：Prisma Compute 的运行时是 Bun（不是 Node）。本项目已做兼容：`server/db.js` 在 `node:sqlite` 不可用时自动回退到 `bun:sqlite`（配置 `DATABASE_URL` 时用纯 JS 的 `pg` 驱动，Node 和 Bun 通用）；已用 Bun 1.3.3 逐个测试文件跑通全部 31 组测试（冒烟 14 + S3 模拟 7 + 文件夹 8 + COMPOSER 变量 2）。
 
 ---
 
@@ -255,6 +226,8 @@ Prisma Compute 免费档就能跑（每月 100 万次请求、360 GB·小时内�
 | `S3_REGION` | `auto` | 签名区域；Prisma Object Store（Tigris）和 Cloudflare R2 用 `auto`，AWS S3 填所在区域（如 `us-east-1`） |
 | `S3_FORCE_PATH_STYLE` | `0` | `0` = 虚拟主机风格（`bucket.endpoint/key`，Prisma Object Store / AWS S3 用）；`1` = 路径风格（`endpoint/bucket/key`，MinIO 等用） |
 | `S3_PREFIX` | 空 | 对象键前缀（例如 `omnishare`） |
+
+**Prisma Compute 零配置**：部署在 Prisma Compute 上时，平台会自动注入 `COMPOSER_<服务名>_*` 变量（`_DB_URL`、`_STORE_URL`、`_STORE_BUCKET`、`_STORE_ACCESSKEYID`、`_STORE_SECRETACCESSKEY`、`_PORT`、`_ORIGIN`），程序检测到后会自动当作 `DATABASE_URL`、`S3_*`、`PORT` 使用（`DATA_DIR` 默认用系统临时目录，`TRUST_PROXY` / `COOKIE_SECURE` 默认开）；你手动设置的同名标准变量永远优先。
 
 **对象存储（可选）**：`S3_ENDPOINT`、`S3_BUCKET`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` 四项都设置后，文件本体（上传 / 预览 / Range / 下载 / ZIP 打包 / 删除）全部改走 S3 兼容对象存储，本地 `DATA_DIR/files` 不再保存文件；不设置则仍使用本地磁盘，行为不变。可接 Prisma Object Store（在 Prisma Console 建 Bucket → Mint access key 拿到 endpoint / bucketName / accessKeyId / secretAccessKey），也可接 MinIO、Cloudflare R2、AWS S3 等任意 S3 兼容服务。
 
@@ -439,6 +412,7 @@ omnishare/
 ├── test/smoke.test.js      # 本地存储冒烟测试（真实启动服务，14 组用例）
 ├── test/s3.test.js         # S3 存储后端测试（内存版 S3 服务，7 组用例）
 ├── test/folders.test.js    # 文件夹功能测试（文件夹增删改移、文件移动 / 复制、回收站回退、权限隔离，8 组用例）
+├── test/composer-env.test.js # Prisma Compute 平台变量（COMPOSER_*）自动识别测试（2 组用例）
 ├── test/pg-helper.js       # 可选：设置 TEST_DATABASE_URL 后让测试改跑 PostgreSQL 后端
 ├── screenshots/            # Playwright 实拍界面截图
 ├── Dockerfile / docker-compose.yml / .dockerignore
@@ -484,7 +458,9 @@ npm test
 
 `test/s3.test.js` 启动一个内存版 S3 兼容服务（实现 PUT / 带 Range 的 GET / HEAD / DELETE），设置 `S3_*` 环境变量后加载应用，再覆盖 7 组用例：S3 后端启用、分块上传后对象带前缀写入桶且本地不留文件、Range/HEAD/下载、公开分享页、ZIP 从 S3 读流、v1 API 上传/下载/彻底删除同步删桶对象、桶中对象缺失时返回 404。
 
-`test/folders.test.js` 另起一个真实服务实例，覆盖 8 组用例：新建嵌套文件夹 / 重名校验 / 树接口、上传到指定文件夹与按文件夹列举（含路径与跨文件夹搜索）、文件移动、复制（副本命名去重、内容一致、省略目标复制到原文件夹）、文件夹重命名与移动（禁止移入自身或后代）、文件 + 文件夹混合多选移动、删除文件夹（文件进回收站、恢复回根目录、已删文件夹 404）、多用户权限隔离。`npm test` 共 29 个用例全部通过；Bun 下逐个文件运行也都通过。
+`test/folders.test.js` 另起一个真实服务实例，覆盖 8 组用例：新建嵌套文件夹 / 重名校验 / 树接口、上传到指定文件夹与按文件夹列举（含路径与跨文件夹搜索）、文件移动、复制（副本命名去重、内容一致、省略目标复制到原文件夹）、文件夹重命名与移动（禁止移入自身或后代）、文件 + 文件夹混合多选移动、删除文件夹（文件进回收站、恢复回根目录、已删文件夹 404）、多用户权限隔离。`test/composer-env.test.js` 在子进程里带 `COMPOSER_*` 环境变量导入配置，验证自动采用平台注入的数据库 / 对象存储 / 端口、默认值（临时数据目录、信任反代、Cookie 安全）以及手动变量优先、普通自托管默认值不变。
+
+`npm test` 共 31 个用例全部通过；Bun 下逐个文件运行也都通过。
 
 **PostgreSQL 后端测试**：设置 `TEST_DATABASE_URL` 指向一个**测试专用** PostgreSQL 库（会清空其 `public` schema），同一套 21 组用例会改跑 PostgreSQL 后端（工作区外网不可用时可用 `embedded-postgres` 起一个本地 PostgreSQL）：
 
