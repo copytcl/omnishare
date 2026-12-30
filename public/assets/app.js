@@ -672,7 +672,7 @@
     const n = S.selection.size, trash = S.view === "trash";
     const btns = trash
       ? '<button class="btn btn-sm" type="button" data-action="bulk" data-bulk="restore">' + icon("rotate") + ' 恢复</button><button class="btn btn-sm btn-danger" type="button" data-action="bulk" data-bulk="delete">' + icon("trash") + ' 彻底删除</button><button class="btn btn-sm btn-danger" type="button" data-action="bulk" data-bulk="empty">' + icon("trash") + " 清空回收站</button>"
-      : '<button class="btn btn-sm" type="button" data-action="bulk" data-bulk="download">' + icon("download") + ' 打包下载</button><button class="btn btn-sm" type="button" data-action="bulk" data-bulk="move">' + icon("move") + ' 移动到…</button><button class="btn btn-sm" type="button" data-action="bulk" data-bulk="copy">' + icon("copy") + ' 复制到…</button><button class="btn btn-sm" type="button" data-action="bulk" data-bulk="star">' + icon("star") + ' 收藏</button><button class="btn btn-sm btn-danger" type="button" data-action="bulk" data-bulk="trash">' + icon("trash") + " 移入回收站</button>";
+      : '<button class="btn btn-sm" type="button" data-action="bulk" data-bulk="download">' + icon("download") + ' 打包下载</button><button class="btn btn-sm" type="button" data-action="bulk" data-bulk="download-raw">' + icon("download") + ' 下载原文件</button><button class="btn btn-sm" type="button" data-action="bulk" data-bulk="move">' + icon("move") + ' 移动到…</button><button class="btn btn-sm" type="button" data-action="bulk" data-bulk="copy">' + icon("copy") + ' 复制到…</button><button class="btn btn-sm" type="button" data-action="bulk" data-bulk="star">' + icon("star") + ' 收藏</button><button class="btn btn-sm btn-danger" type="button" data-action="bulk" data-bulk="trash">' + icon("trash") + " 移入回收站</button>";
     return '<div class="bulk-bar"><span class="bulk-count">已选 <strong>' + n + '</strong> 项</span><button class="btn btn-sm" type="button" data-action="bulk" data-bulk="select-all">全选本页</button><button class="btn btn-sm" type="button" data-action="bulk" data-bulk="clear">取消选择</button><div class="spacer"></div>' + btns + "</div>";
   }
   function renderFilesView() {
@@ -970,6 +970,17 @@
     const ids = Array.from(S.selection);
     if (!ids.length) return;
     if (action === "download") { await downloadZip(ids); return; }
+    if (action === "download-raw") {
+      const files = ids.map((id) => S.files.find((f) => f.id === id)).filter(Boolean);
+      if (!files.length) return;
+      toast("开始下载 " + files.length + " 个原文件…", "info");
+      // 逐个触发浏览器下载；间隔一下，避免被浏览器的"多文件下载"拦截合并
+      for (let i = 0; i < files.length; i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, 400));
+        triggerDownload(files[i]);
+      }
+      return;
+    }
     if (action === "move") {
       await openFolderPicker({
         title: "移动 " + ids.length + " 个文件到…", confirmText: "移动到这里", initialId: S.folderId || null,
