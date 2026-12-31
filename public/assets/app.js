@@ -1390,13 +1390,13 @@
         else if (e.status === "init") btns = '<button class="icon-btn sm" type="button" data-action="upload-cancel" data-key="' + e.key + '" title="取消">' + icon("close") + "</button>";
 
         return '<div class="upload-row ' + cls + '"><span class="upload-ico">' + icon(v.icon) + '</span><div class="upload-mid">' +
-          '<div class="upload-name-line"><span class="upload-name" title="' + esc(e.name) + '">' + esc(e.name) + '</span><span class="upload-status ' + cls + '">' + esc(statusText) + "</span></div>" +
-          '<div class="upload-bar"><i style="width:' + pct.toFixed(1) + '%"></i></div></div><div class="upload-btns">' + btns + "</div></div>";
+          '<div class="upload-name-line"><span class="upload-name" title="' + esc(e.name) + '">' + esc(e.name) + "</span></div>" +
+          '<div class="upload-bar"><i style="width:' + pct.toFixed(1) + '%"></i></div></div><div class="upload-btns">' + btns + '</div><div class="upload-status ' + cls + '">' + esc(statusText) + "</div></div>";
       }).join("");
       const hint = window.__osBgSupported === false
         ? "当前浏览器不支持后台上传，切到其他应用可能暂停，回来会自动续传；用 Chrome / Edge 打开可切后台、锁屏上传"
         : "切到后台 / 锁屏也会继续上传 · 关闭页面后重新选择原文件可续传";
-      panel.innerHTML = '<div class="uploads-title">' + icon("upload") + ' 上传任务 <span style="font-weight:400;color:var(--faint)">· ' + hint + "</span></div>" + rows;
+      panel.innerHTML = '<div class="uploads-title">' + icon("upload") + '<span class="uploads-title-label">上传任务</span><span class="uploads-hint">· ' + hint + "</span></div>" + rows;
     }
     function byKey(key) { return entries.find((e) => e.key === key) || null; }
     function remove(e) {
