@@ -214,6 +214,20 @@
   const MODALS = [];
   let panelRenderPending = false;
   let modalLockY = 0;
+  let modalHistPushed = false;
+  let modalBackFromClose = false;
+  function pushModalHistory() {
+    if (modalHistPushed) return;
+    try { history.pushState({ osModal: 1 }, ""); modalHistPushed = true; } catch (e) {}
+  }
+  // 手机返回手势 / 返回键：有关着的弹窗时先关弹窗，而不是退出页面
+  window.addEventListener("popstate", () => {
+    if (modalBackFromClose) { modalBackFromClose = false; return; }
+    if (!MODALS.length) return;
+    modalHistPushed = false; // 当前这条历史记录已被返回消耗
+    closeTopModal();
+    if (MODALS.length) pushModalHistory();
+  });
   function syncModalState() {
     const root = document.documentElement;
     const anyOpen = MODALS.length > 0;
@@ -228,7 +242,10 @@
       document.body.style.top = "";
       window.scrollTo(0, modalLockY);
     }
-    if (!anyOpen) {
+    if (anyOpen) {
+      pushModalHistory();
+    } else {
+      if (modalHistPushed) { modalHistPushed = false; modalBackFromClose = true; try { history.back(); } catch (e) { modalBackFromClose = false; } }
       // 弹窗期间冻结的后台刷新：关闭后补一次，避免预览时页面在后面反复重排/滚动
       if (panelRenderPending) { panelRenderPending = false; renderUploadsPanel(); }
       if (S.pendingRefresh) { S.pendingRefresh = false; refreshAfterMutation(); }
