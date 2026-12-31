@@ -212,6 +212,28 @@
 
   // ---------- 弹窗管理 ----------
   const MODALS = [];
+  let panelRenderPending = false;
+  let modalLockY = 0;
+  function syncModalState() {
+    const root = document.documentElement;
+    const anyOpen = MODALS.length > 0;
+    const locked = root.classList.contains("modal-open");
+    if (anyOpen && !locked) {
+      // 锁住背景滚动：记住当前滚动位置，解锁后恢复
+      modalLockY = window.scrollY || root.scrollTop || 0;
+      root.classList.add("modal-open");
+      document.body.style.top = -modalLockY + "px";
+    } else if (!anyOpen && locked) {
+      root.classList.remove("modal-open");
+      document.body.style.top = "";
+      window.scrollTo(0, modalLockY);
+    }
+    if (!anyOpen) {
+      // 弹窗期间冻结的后台刷新：关闭后补一次，避免预览时页面在后面反复重排/滚动
+      if (panelRenderPending) { panelRenderPending = false; renderUploadsPanel(); }
+      if (S.pendingRefresh) { S.pendingRefresh = false; refreshAfterMutation(); }
+    }
+  }
   function openModal(opts) {
     const overlay = document.createElement("div"); overlay.className = "modal-overlay";
     const modal = document.createElement("div");
@@ -226,6 +248,7 @@
     document.getElementById("modal-root").appendChild(overlay);
     const entry = { overlay: overlay, modal: modal, onClose: opts.onClose || null };
     MODALS.push(entry);
+    syncModalState();
     overlay.addEventListener("mousedown", (e) => { if (e.target === overlay && opts.closeOnBackdrop !== false) closeModal(entry); });
     overlay.addEventListener("click", (e) => { if (e.target.closest("[data-modal-close]")) closeModal(entry); });
     if (opts.onMount) { try { opts.onMount(modal, entry); } catch (err) { console.error(err); } }
@@ -237,6 +260,7 @@
     const i = MODALS.indexOf(entry); if (i < 0) return;
     MODALS.splice(i, 1); entry.overlay.remove();
     if (entry.onClose) { try { entry.onClose(); } catch (err) { console.error(err); } }
+    syncModalState();
   }
   function closeAllModals() { while (MODALS.length) closeModal(MODALS[MODALS.length - 1]); }
   function closeTopModal() { if (MODALS.length) closeModal(MODALS[MODALS.length - 1]); }
@@ -1017,7 +1041,8 @@
       if (d.user) { S.me = d.user; S.site = d.site || S.site; renderSidebar(); }
     } catch (e) {}
     if (S.view === "files" || S.view === "starred" || S.view === "trash") {
-      const ok = await loadFiles(); if (ok) renderFilesView();
+      const ok = await loadFiles();
+      if (ok) { if (MODALS.length) S.pendingRefresh = true; else renderFilesView(); }
     }
     if (S.view === "files" || S.view === "starred" || S.view === "trash") loadStats();
   }
@@ -1339,6 +1364,7 @@
       await attachRunningBackground();
     }
     function renderUploadsPanel() {
+      if (MODALS.length) { panelRenderPending = true; return; }
       const panel = document.getElementById("uploads-panel");
       if (!panel) return;
       if (!entries.length) { panel.innerHTML = ""; return; }
@@ -1446,7 +1472,7 @@
     closeMenu();
     if (!window.OmniPreview) { toast("预览模块未加载", "error"); return; }
     const v = fileVisual(f);
-    const overlay = document.createElement("div"); overlay.className = "modal-overlay";
+    const overlay = document.createElement("div"); overlay.className = "modal-overlay preview-overlay";
     overlay.innerHTML = '<div class="preview-modal" role="dialog" aria-modal="true">' +
       '<div class="preview-head"><span class="p-ico ' + v.thumbClass + '">' + icon(v.icon) + "</span>" +
       '<div style="min-width:0"><div class="preview-name">' + esc(f.name) + '</div><div class="preview-meta">' + fmtSize(f.size) + " · " + esc(kindLabel(f)) + " · " + fmtDateTime(f.createdAt) + " 上传</div></div>" +
@@ -1457,6 +1483,7 @@
     document.getElementById("modal-root").appendChild(overlay);
     const entry = { overlay: overlay, modal: overlay.firstElementChild, onClose: function () { try { const st = overlay.querySelector("#preview-stage"); if (st && st._cleanup) st._cleanup(); } catch (e) {} } };
     MODALS.push(entry);
+    syncModalState();
     const close = () => closeModal(entry);
     overlay.addEventListener("mousedown", (e) => { if (e.target === overlay) close(); });
     overlay.querySelector("[data-pv-close]").addEventListener("click", close);
