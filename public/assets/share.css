@@ -188,8 +188,7 @@ html, body { margin: 0; padding: 0; }
 .pw-lock .ico { width: 24px; height: 24px; }
 .pw-name { font-weight: 600; font-size: 14px; word-break: break-all; line-height: 1.4; }
 .pw-meta { font-size: 12px; color: var(--muted); margin-top: 4px; }
-.pw-card h1 { margin: 0 0 6px; font-size: 21px; }
-.pw-tip { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
+.pw-card h1 { margin: 0 0 18px; font-size: 21px; }
 .pw-error { background: rgba(248, 113, 113, .12); color: #fca5a5; border: 1px solid rgba(248, 113, 113, .26); padding: 10px 13px; border-radius: 11px; font-size: 13px; margin-bottom: 14px; }
 .pw-form { display: flex; flex-direction: column; gap: 12px; }
 .pw-input { width: 100%; padding: 13px 16px; border-radius: 12px; border: 1px solid var(--ghost-border); background: var(--input-bg); color: var(--ink); font-size: 15px; outline: none; font-family: inherit; transition: border-color .15s, box-shadow .15s; }

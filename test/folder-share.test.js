@@ -133,7 +133,6 @@ test("公开文件夹页：列出当前文件夹内容、子目录导航与越�
   assert.match(root.html, /子目录/);
   assert.match(root.html, /下载所选/);
   assert.match(root.html, /全选/);
-  assert.match(root.html, /可多选下载/);
   assert.equal((root.html.match(/class="fshare-cb"/g) || []).length, 1, "只有文件可勾选（根目录 1 个文件）");
   assert.equal(root.html.includes("fshare-folder-row"), true);
   assert.equal(root.html.includes('data-kind="folder"'), false, "文件夹行不做勾选");

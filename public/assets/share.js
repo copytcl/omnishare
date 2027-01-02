@@ -36,7 +36,7 @@
         allCb.checked = picked.length > 0 && picked.length === cbs.length;
         allCb.indeterminate = picked.length > 0 && picked.length < cbs.length;
       }
-      if (selNum) selNum.textContent = picked.length ? "已选 " + picked.length + " 项" : "可多选下载";
+      if (selNum) selNum.textContent = picked.length ? "已选 " + picked.length + " 项" : "";
       if (dlBtn && !dlBtn.dataset.running) {
         dlBtn.disabled = picked.length === 0;
         dlBtn.textContent = picked.length ? "下载所选（" + picked.length + "）" : "下载所选";

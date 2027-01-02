@@ -62,7 +62,7 @@ function needsPassword(req, share) {
 
 function passwordPageOpts(share) {
   if (share.folder_id) {
-    return { fileName: share.folder_name || "文件夹", fileSize: 0, metaText: "文件夹 · 此分享受密码保护", tipText: "验证通过后即可查看和下载文件夹内容" };
+    return { fileName: share.folder_name || "文件夹", fileSize: 0, metaText: "文件夹 · 此分享受密码保护" };
   }
   return { fileName: share.file_name, fileSize: share.file_size };
 }

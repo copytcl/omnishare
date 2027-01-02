@@ -87,9 +87,8 @@ ${brandHeader(siteName)}
   return docShell({ title: `${title} · ${siteName}`, body });
 }
 
-export function sharePasswordPage({ siteName, share, fileName, fileSize, metaText = "", tipText = "", wrong = false, next = "", tooMany = false }) {
+export function sharePasswordPage({ siteName, share, fileName, fileSize, metaText = "", wrong = false, next = "", tooMany = false }) {
   const meta = metaText || `${formatBytes(fileSize)} · 此文件受密码保护`;
-  const tip = tipText || "验证通过后即可预览和下载文件";
   const body = `
 ${brandHeader(siteName)}
 <main class="share-center">
@@ -102,7 +101,6 @@ ${brandHeader(siteName)}
       </div>
     </div>
     <h1>请输入分享密码</h1>
-    <p class="pw-tip">${esc(tip)}</p>
     ${wrong ? `<div class="pw-error">${tooMany ? "尝试次数过多，请 10 分钟后再试" : "密码不正确，请重新输入"}</div>` : ""}
     <form method="post" action="/f/${esc(share.id)}/unlock" class="pw-form" autocomplete="off">
       <input type="hidden" name="next" value="${esc(next)}">
@@ -161,7 +159,6 @@ ${brandHeader(siteName)}
       <a class="btn-primary btn-download" href="${downloadUrl}">${svgIcon("download")} 下载文件</a>
       <button class="btn-ghost" type="button" id="copy-link-btn">${svgIcon("link")} 复制链接</button>
     </div>
-    <p class="share-hint">${share.password_hash ? "已通过密码验证 · " : ""}链接由分享者创建，请勿提交个人敏感信息</p>
   </section>
   <footer class="share-footer">由 <strong>${esc(siteName)}</strong> 提供文件分享服务</footer>
 </main>
@@ -209,7 +206,7 @@ export function shareFolderPage({ siteName, share, folder, path = [], folders = 
   const toolbar = files.length
     ? `<div class="fshare-toolbar">` +
       `<label class="fshare-check"><input type="checkbox" id="fshare-all"><span>全选</span></label>` +
-      `<span class="fshare-selnum" id="fshare-selnum">可多选下载</span>` +
+      `<span class="fshare-selnum" id="fshare-selnum"></span>` +
       `<button type="button" class="btn-primary fshare-dlbtn" id="fshare-dlbtn" disabled>下载所选</button></div>`
     : "";
   const empty = !hasItems
