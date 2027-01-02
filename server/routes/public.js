@@ -137,8 +137,21 @@ async function renderFolderPage(req, res, share) {
   }));
 }
 
-/** 分享文件夹子树内的全部文件（相对路径 + 存储键），随文件夹增减实时变化 */
-async function sharedFolderEntries(ownerId, rootId) {
+/** 解析多选下载参数：ids=f:<文件id>,d:<文件夹id>... */
+function parseSelection(raw) {
+  if (!raw) return null;
+  const parts = String(raw).split(",").map((s) => s.trim()).filter(Boolean).slice(0, 500);
+  const files = new Set(), folders = new Set();
+  for (const p of parts) {
+    const m = /^([fd]):([a-z0-9]{4,40})$/.exec(p);
+    if (!m) continue;
+    if (m[1] === "f") files.add(m[2]); else folders.add(m[2]);
+  }
+  return { files, folders };
+}
+
+/** 分享文件夹子树内的文件（相对路径 + 存储键），随文件夹增减实时变化；selection 为空表示整个文件夹 */
+async function sharedFolderEntries(ownerId, rootId, selection = null) {
   const folders = await db.prepare("SELECT id, name, parent_id FROM folders WHERE owner_id = ? AND deleted_at IS NULL").all(ownerId);
   const byId = new Map(folders.map((f) => [f.id, f]));
   if (!byId.has(rootId)) return [];
@@ -153,12 +166,31 @@ async function sharedFolderEntries(ownerId, rootId) {
     }
     return cur === rootId ? parts : null;
   };
+  let inChosenFolder = null;
+  if (selection) {
+    const chosenFolders = new Set();
+    for (const fid of selection.folders) {
+      if (byId.has(fid) && relDir(fid)) chosenFolders.add(fid);
+    }
+    inChosenFolder = (folderId) => {
+      let cur = folderId, guard = 0;
+      while (cur && guard++ < 500) {
+        if (chosenFolders.has(cur)) return true;
+        if (cur === rootId) return false;
+        const row = byId.get(cur);
+        if (!row) return false;
+        cur = row.parent_id || null;
+      }
+      return false;
+    };
+  }
   const rows = await db.prepare("SELECT id, name, size, storage_key, folder_id FROM files WHERE owner_id = ? AND deleted_at IS NULL AND folder_id IS NOT NULL ORDER BY LOWER(name) ASC")
     .all(ownerId);
   const out = [];
   for (const r of rows) {
     const dir = relDir(r.folder_id);
     if (!dir) continue;
+    if (selection && !selection.files.has(r.id) && !inChosenFolder(r.folder_id)) continue;
     out.push({ key: r.storage_key, name: [...dir, r.name].join("/") });
   }
   const used = new Map();
@@ -182,16 +214,29 @@ function contentDisposition(type, filename) {
   return `${type}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
-async function doFolderZip(req, res, share) {
-  const entries = await sharedFolderEntries(share.folder_owner_id, share.folder_id);
+async function doFolderZip(req, res, share, selection = null) {
+  const entries = await sharedFolderEntries(share.folder_owner_id, share.folder_id, selection);
   if (!entries.length) {
-    return res.status(200).type("html").send(shareStatusPage({
-      siteName: await siteName(), icon: "folder", title: "文件夹里还没有文件", message: "分享者还没有往这个文件夹里放文件，稍后再来看看。",
+    return res.status(selection ? 400 : 200).type("html").send(shareStatusPage({
+      siteName: await siteName(),
+      icon: "folder",
+      title: selection ? "没有可下载的文件" : "文件夹里还没有文件",
+      message: selection ? "所选文件可能已被移除，请刷新页面后重试。" : "分享者还没有往这个文件夹里放文件，稍后再来看看。",
     }));
   }
   await recordShareDownload(req, share, null);
+  let zipBase = share.folder_name || "文件夹";
+  if (selection) {
+    if (selection.folders.size === 1 && selection.files.size === 0) {
+      const fid = Array.from(selection.folders)[0];
+      const fo = await db.prepare("SELECT name FROM folders WHERE id = ? AND owner_id = ? AND deleted_at IS NULL").get(fid, share.folder_owner_id);
+      if (fo) zipBase = fo.name;
+    } else {
+      zipBase = `${share.folder_name || "文件夹"}-已选`;
+    }
+  }
   res.setHeader("Content-Type", "application/zip");
-  res.setHeader("Content-Disposition", contentDisposition("attachment", `${share.folder_name || "文件夹"}.zip`));
+  res.setHeader("Content-Disposition", contentDisposition("attachment", `${zipBase}.zip`));
   res.setHeader("X-Content-Type-Options", "nosniff");
   const archive = archiver("zip", { store: true });
   archive.on("warning", (err) => console.error("[zip] warning:", err.message));
@@ -303,7 +348,7 @@ router.get("/f/:token/download", wrap(async (req, res) => {
   const problem = shareProblem(share);
   if (problem) return await sendProblem(res, problem);
   if (needsPassword(req, share)) return res.redirect(302, `/f/${share.id}`);
-  if (share.folder_id) return await doFolderZip(req, res, share);
+  if (share.folder_id) return await doFolderZip(req, res, share, parseSelection(req.query.ids));
   await doDownload(req, res, share);
 }));
 

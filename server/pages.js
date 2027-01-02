@@ -188,10 +188,12 @@ export function shareFolderPage({ siteName, share, folder, path = [], folders = 
       "</nav>"
     : "";
 
-  const folderRows = folders.map((fo) => `<a class="fshare-row fshare-folder" href="${rootUrl}?folder=${encodeURIComponent(fo.id)}">` +
+  const folderRows = folders.map((fo) => `<div class="fshare-row fshare-folder-row">` +
+    `<label class="fshare-check" title="选择整个文件夹"><input type="checkbox" class="fshare-cb" value="${esc(fo.id)}" data-kind="folder" aria-label="选择 ${esc(fo.name)}"></label>` +
+    `<a class="fshare-link" href="${rootUrl}?folder=${encodeURIComponent(fo.id)}">` +
     `<span class="fshare-ico folder">${svgIcon("folder")}</span>` +
     `<span class="fshare-main"><span class="fshare-name">${esc(fo.name)}</span><span class="fshare-meta">${Number(fo.file_count || 0)} 个文件</span></span>` +
-    `<span class="fshare-go">${svgIcon("chevronRight")}</span></a>`).join("");
+    `<span class="fshare-go">${svgIcon("chevronRight")}</span></a></div>`).join("");
 
   const fileRows = files.map((f) => {
     const pk = previewKind(f.name, f.mime);
@@ -199,14 +201,22 @@ export function shareFolderPage({ siteName, share, folder, path = [], folders = 
     const ext = (f.name.includes(".") ? f.name.split(".").pop() : "").toUpperCase().slice(0, 5) || "FILE";
     const dateStr = new Date(f.updated_at || f.created_at).toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
     return `<div class="fshare-row">` +
+      `<label class="fshare-check" title="选择"><input type="checkbox" class="fshare-cb" value="${esc(f.id)}" data-kind="file" aria-label="选择 ${esc(f.name)}"></label>` +
       `<span class="fshare-ico">${svgIcon(icon)}</span>` +
       `<span class="fshare-main"><span class="fshare-name" title="${esc(f.name)}">${esc(f.name)}</span><span class="fshare-meta">${formatBytes(f.size)} · ${esc(ext)} · ${esc(dateStr)}</span></span>` +
       `<a class="fshare-dl" href="${rootUrl}/file/${encodeURIComponent(f.id)}/download" aria-label="下载 ${esc(f.name)}">${svgIcon("download")}<span>下载</span></a></div>`;
   }).join("");
 
-  const empty = (!folders.length && !files.length)
+  const hasItems = !!(folders.length || files.length);
+  const toolbar = hasItems
+    ? `<div class="fshare-toolbar">` +
+      `<label class="fshare-check"><input type="checkbox" id="fshare-all"><span>全选</span></label>` +
+      `<span class="fshare-selnum" id="fshare-selnum">可多选下载</span>` +
+      `<button type="button" class="btn-primary fshare-dlbtn" id="fshare-dlbtn" disabled>下载所选</button></div>`
+    : "";
+  const empty = !hasItems
     ? `<div class="fshare-empty">${svgIcon("folder")}<p>这个文件夹里还没有文件</p></div>` : "";
-  const list = (folders.length || files.length) ? `<div class="fshare-list">${folderRows}${fileRows}</div>` : empty;
+  const list = hasItems ? `<div class="fshare-list" data-token="${esc(share.id)}">${folderRows}${fileRows}</div>` : empty;
 
   const head = `
 <meta property="og:title" content="${esc(folder.name)}">
@@ -226,12 +236,12 @@ ${brandHeader(siteName)}
       </div>
     </div>
     ${crumbs}
+    ${toolbar}
     ${list}
-    <div class="share-actions">
-      <a class="btn-primary btn-download" href="${rootUrl}/download">${svgIcon("download")} 打包下载</a>
+    <div class="share-actions fshare-actions">
       <button class="btn-ghost" type="button" id="copy-link-btn">${svgIcon("link")} 复制链接</button>
     </div>
-    <p class="share-hint">${share.password_hash ? "已通过密码验证 · " : ""}文件夹内容实时同步，分享者增减文件后刷新本页即可看到</p>
+    <p class="share-hint">${share.password_hash ? "已通过密码验证 · " : ""}勾选文件或文件夹后点「下载所选」，多个项目自动打包为 ZIP · 内容实时同步</p>
   </section>
   <footer class="share-footer">由 <strong>${esc(siteName)}</strong> 提供文件分享服务</footer>
 </main>

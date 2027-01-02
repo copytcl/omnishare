@@ -22,6 +22,50 @@
     }
   }
 
+  // 文件夹分享：多选下载（单个文件直下，多个文件 / 文件夹打包 ZIP）
+  var listEl = document.querySelector(".fshare-list");
+  if (listEl) {
+    var token = listEl.getAttribute("data-token") || "";
+    var allCb = document.getElementById("fshare-all");
+    var selNum = document.getElementById("fshare-selnum");
+    var dlBtn = document.getElementById("fshare-dlbtn");
+    var cbs = Array.prototype.slice.call(listEl.querySelectorAll(".fshare-cb"));
+    var update = function () {
+      var picked = cbs.filter(function (cb) { return cb.checked; });
+      if (allCb) {
+        allCb.checked = picked.length > 0 && picked.length === cbs.length;
+        allCb.indeterminate = picked.length > 0 && picked.length < cbs.length;
+      }
+      if (selNum) selNum.textContent = picked.length ? "已选 " + picked.length + " 项" : "可多选下载";
+      if (dlBtn) {
+        dlBtn.disabled = picked.length === 0;
+        dlBtn.textContent = picked.length ? "下载所选（" + picked.length + "）" : "下载所选";
+      }
+    };
+    cbs.forEach(function (cb) { cb.addEventListener("change", update); });
+    if (allCb) {
+      allCb.addEventListener("change", function () {
+        cbs.forEach(function (cb) { cb.checked = allCb.checked; });
+        update();
+      });
+    }
+    if (dlBtn) {
+      dlBtn.addEventListener("click", function () {
+        var picked = cbs.filter(function (cb) { return cb.checked; });
+        if (!picked.length) return;
+        if (picked.length === 1 && picked[0].getAttribute("data-kind") === "file") {
+          location.href = "/f/" + encodeURIComponent(token) + "/file/" + encodeURIComponent(picked[0].value) + "/download";
+          return;
+        }
+        var ids = picked.map(function (cb) {
+          return (cb.getAttribute("data-kind") === "folder" ? "d:" : "f:") + cb.value;
+        }).join(",");
+        location.href = "/f/" + encodeURIComponent(token) + "/download?ids=" + encodeURIComponent(ids);
+      });
+    }
+    update();
+  }
+
   var copyBtn = document.getElementById("copy-link-btn");
   if (copyBtn) {
     copyBtn.addEventListener("click", function () {

@@ -132,7 +132,11 @@ test("公开文件夹页：列出当前文件夹内容、子目录导航与越�
   assert.match(root.html, /分享资料/);
   assert.match(root.html, /a\.txt/);
   assert.match(root.html, /子目录/);
-  assert.match(root.html, /打包下载/);
+  assert.match(root.html, /下载所选/);
+  assert.match(root.html, /全选/);
+  assert.match(root.html, /可多选下载/);
+  assert.match(root.html, /class="fshare-cb"/);
+  assert.equal(root.html.includes("打包下载"), false, "整夹打包按钮已改为多选下载");
   assert.match(root.html, /实时同步/);
   assert.equal(root.html.includes("b.txt"), false, "子目录里的文件不应直接列在根层");
   assert.equal(root.html.includes("outside.txt"), false, "分享范围外的文件不应出现");
@@ -244,11 +248,40 @@ test("文件夹分享下载：单文件下载与整夹打包 ZIP", async () => {
   const afterZip = (await state.admin.json("GET", "/api/shares")).data.shares.find((s) => s.id === state.share.id);
   assert.equal(afterZip.downloadCount, afterDl.downloadCount + 1);
 
-  // ?dl=1 同样触发打包下载
+  // ?dl=1 同样触发整夹打包下载（直链语义不变）
   const direct = await state.anon("GET", `/f/${state.share.id}?dl=1`);
   assert.equal(direct.status, 200);
   assert.match(direct.headers.get("content-type"), /application\/zip/);
   await direct.arrayBuffer();
+
+  // 多选下载：只打包所选文件
+  const pickFiles = await state.anon("GET", `/f/${state.share.id}/download?ids=${encodeURIComponent(`f:${state.aFile.id},f:${state.cFile.id}`)}`);
+  assert.equal(pickFiles.status, 200);
+  assert.match(pickFiles.headers.get("content-disposition"), /%E5%B7%B2%E9%80%89\.zip/);
+  const pickZip = await JSZip.loadAsync(Buffer.from(await pickFiles.arrayBuffer()));
+  const pickNames = Object.keys(pickZip.files).filter((n) => !pickZip.files[n].dir).sort();
+  assert.deepEqual(pickNames, ["a.txt", "c.txt"]);
+  assert.equal(await pickZip.file("a.txt").async("string"), "alpha-content");
+
+  // 多选下载：选文件夹 = 整个子目录（保留相对路径）
+  const pickFolder = await state.anon("GET", `/f/${state.share.id}/download?ids=${encodeURIComponent(`d:${state.fSub}`)}`);
+  assert.equal(pickFolder.status, 200);
+  assert.match(pickFolder.headers.get("content-disposition"), /%E6%94%B9%E5%90%8D%E5%AD%90%E7%9B%AE%E5%BD%95\.zip/);
+  const folderZip = await JSZip.loadAsync(Buffer.from(await pickFolder.arrayBuffer()));
+  assert.deepEqual(Object.keys(folderZip.files).filter((n) => !folderZip.files[n].dir), ["改名子目录/b.txt"]);
+
+  // 多选下载：文件 + 文件夹混合选择；同时选中文件夹内文件不会重复打包
+  const mixed = await state.anon("GET", `/f/${state.share.id}/download?ids=${encodeURIComponent(`f:${state.aFile.id},d:${state.fSub},f:${state.bFile.id}`)}`);
+  assert.equal(mixed.status, 200);
+  const mixedZip = await JSZip.loadAsync(Buffer.from(await mixed.arrayBuffer()));
+  assert.deepEqual(Object.keys(mixedZip.files).filter((n) => !mixedZip.files[n].dir).sort(), ["a.txt", "改名子目录/b.txt"]);
+
+  // 多选下载：越界 / 无效 / 空选择不返回整夹内容
+  for (const ids of [`f:${state.outsideFile.id}`, `d:${state.fOther}`, "f:doesnotexist", "garbage", ","]) {
+    const bad = await pageText(state.anon, `/f/${state.share.id}/download?ids=${encodeURIComponent(ids)}`);
+    assert.equal(bad.status, 400, `ids=${ids} 应返回 400`);
+    assert.match(bad.html, /没有可下载的文件/);
+  }
 
   // 空文件夹分享：页面提示空，打包下载给出提示而不是坏包
   const empty = await state.admin.json("POST", "/api/folders", { name: "空文件夹" });
