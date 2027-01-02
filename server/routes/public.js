@@ -1,11 +1,10 @@
 // 公开分享路由：/f/:token 落地页（文件 / 文件夹）、解锁、下载、内联预览
 import { Router } from "express";
-import archiver from "archiver";
 import { db, getSetting } from "../db.js";
 import { isShareUnlocked, markShareUnlocked, unlockLimiter } from "../auth.js";
 import { verifyPassword, nowIso, clientIp, wrap } from "../utils.js";
 import { baseUrlOf } from "../serialize.js";
-import { streamFile, openStorageStream } from "../storage.js";
+import { streamFile } from "../storage.js";
 import { shareStatusPage, sharePasswordPage, sharePage, shareFolderPage } from "../pages.js";
 import { mimeFor } from "../media.js";
 
@@ -137,122 +136,6 @@ async function renderFolderPage(req, res, share) {
   }));
 }
 
-/** 解析多选下载参数：ids=f:<文件id>,d:<文件夹id>... */
-function parseSelection(raw) {
-  if (!raw) return null;
-  const parts = String(raw).split(",").map((s) => s.trim()).filter(Boolean).slice(0, 500);
-  const files = new Set(), folders = new Set();
-  for (const p of parts) {
-    const m = /^([fd]):([a-z0-9]{4,40})$/.exec(p);
-    if (!m) continue;
-    if (m[1] === "f") files.add(m[2]); else folders.add(m[2]);
-  }
-  return { files, folders };
-}
-
-/** 分享文件夹子树内的文件（相对路径 + 存储键），随文件夹增减实时变化；selection 为空表示整个文件夹 */
-async function sharedFolderEntries(ownerId, rootId, selection = null) {
-  const folders = await db.prepare("SELECT id, name, parent_id FROM folders WHERE owner_id = ? AND deleted_at IS NULL").all(ownerId);
-  const byId = new Map(folders.map((f) => [f.id, f]));
-  if (!byId.has(rootId)) return [];
-  const relDir = (folderId) => {
-    const parts = [];
-    let cur = folderId, guard = 0;
-    while (cur && cur !== rootId && guard++ < 500) {
-      const row = byId.get(cur);
-      if (!row) return null;
-      parts.unshift(row.name);
-      cur = row.parent_id || null;
-    }
-    return cur === rootId ? parts : null;
-  };
-  let inChosenFolder = null;
-  if (selection) {
-    const chosenFolders = new Set();
-    for (const fid of selection.folders) {
-      if (byId.has(fid) && relDir(fid)) chosenFolders.add(fid);
-    }
-    inChosenFolder = (folderId) => {
-      let cur = folderId, guard = 0;
-      while (cur && guard++ < 500) {
-        if (chosenFolders.has(cur)) return true;
-        if (cur === rootId) return false;
-        const row = byId.get(cur);
-        if (!row) return false;
-        cur = row.parent_id || null;
-      }
-      return false;
-    };
-  }
-  const rows = await db.prepare("SELECT id, name, size, storage_key, folder_id FROM files WHERE owner_id = ? AND deleted_at IS NULL AND folder_id IS NOT NULL ORDER BY LOWER(name) ASC")
-    .all(ownerId);
-  const out = [];
-  for (const r of rows) {
-    const dir = relDir(r.folder_id);
-    if (!dir) continue;
-    if (selection && !selection.files.has(r.id) && !inChosenFolder(r.folder_id)) continue;
-    out.push({ key: r.storage_key, name: [...dir, r.name].join("/") });
-  }
-  const used = new Map();
-  for (const e of out) {
-    const n = used.get(e.name) || 0;
-    used.set(e.name, n + 1);
-    if (n > 0) {
-      const slash = e.name.lastIndexOf("/");
-      const dir = slash >= 0 ? e.name.slice(0, slash + 1) : "";
-      const base = e.name.slice(slash + 1);
-      const dot = base.lastIndexOf(".");
-      e.name = dot > 0 ? `${dir}${base.slice(0, dot)} (${n + 1})${base.slice(dot)}` : `${dir}${base} (${n + 1})`;
-    }
-  }
-  return out;
-}
-
-function contentDisposition(type, filename) {
-  const ascii = String(filename).replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
-  const encoded = encodeURIComponent(filename).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
-  return `${type}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
-}
-
-async function doFolderZip(req, res, share, selection = null) {
-  const entries = await sharedFolderEntries(share.folder_owner_id, share.folder_id, selection);
-  if (!entries.length) {
-    return res.status(selection ? 400 : 200).type("html").send(shareStatusPage({
-      siteName: await siteName(),
-      icon: "folder",
-      title: selection ? "没有可下载的文件" : "文件夹里还没有文件",
-      message: selection ? "所选文件可能已被移除，请刷新页面后重试。" : "分享者还没有往这个文件夹里放文件，稍后再来看看。",
-    }));
-  }
-  await recordShareDownload(req, share, null);
-  let zipBase = share.folder_name || "文件夹";
-  if (selection) {
-    if (selection.folders.size === 1 && selection.files.size === 0) {
-      const fid = Array.from(selection.folders)[0];
-      const fo = await db.prepare("SELECT name FROM folders WHERE id = ? AND owner_id = ? AND deleted_at IS NULL").get(fid, share.folder_owner_id);
-      if (fo) zipBase = fo.name;
-    } else {
-      zipBase = `${share.folder_name || "文件夹"}-已选`;
-    }
-  }
-  res.setHeader("Content-Type", "application/zip");
-  res.setHeader("Content-Disposition", contentDisposition("attachment", `${zipBase}.zip`));
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  const archive = archiver("zip", { store: true });
-  archive.on("warning", (err) => console.error("[zip] warning:", err.message));
-  archive.on("error", (err) => { console.error("[zip] error:", err.message); res.destroy(err); });
-  res.on("close", () => archive.destroy());
-  archive.pipe(res);
-  for (const e of entries) {
-    try {
-      archive.append(await openStorageStream(e.key), { name: e.name });
-    } catch (err) {
-      console.error("[zip] 跳过不存在文件:", e.name, err.message);
-    }
-  }
-  archive.finalize();
-}
-
 async function doFolderFileDownload(req, res, share, fileId) {
   const map = await ownerFolderMap(share.folder_owner_id);
   if (!map.has(share.folder_id)) {
@@ -274,7 +157,7 @@ async function doFolderFileDownload(req, res, share, fileId) {
 
 // ---------- 公开路由 ----------
 
-// 分享落地页（文件页 / 文件夹页；?dl=1 直接下载 / 打包下载）
+// 分享落地页（文件页 / 文件夹页；文件分享 ?dl=1 直接下载）
 router.get("/f/:token", wrap(async (req, res) => {
   res.set("Cache-Control", "no-store");
   const share = await findShare(req.params.token);
@@ -284,7 +167,7 @@ router.get("/f/:token", wrap(async (req, res) => {
   const problem = shareProblem(share);
   if (problem) return await sendProblem(res, problem);
 
-  const wantsDownload = req.query.dl === "1";
+  const wantsDownload = !share.folder_id && req.query.dl === "1";
   const next = wantsDownload ? "dl" : "";
 
   if (needsPassword(req, share)) {
@@ -292,10 +175,7 @@ router.get("/f/:token", wrap(async (req, res) => {
       siteName: await siteName(), share, ...passwordPageOpts(share), next,
     }));
   }
-  if (share.folder_id) {
-    if (wantsDownload) return await doFolderZip(req, res, share);
-    return await renderFolderPage(req, res, share);
-  }
+  if (share.folder_id) return await renderFolderPage(req, res, share);
   if (wantsDownload) return await doDownload(req, res, share);
 
   await db.prepare("UPDATE shares SET view_count = view_count + 1, last_access_at = ? WHERE id = ?").run(nowIso(), share.id);
@@ -339,7 +219,7 @@ router.post("/f/:token/unlock", wrap(async (req, res) => {
   res.redirect(302, `/f/${share.id}${next === "dl" ? "?dl=1" : ""}`);
 }));
 
-// 下载（文件分享 = 下载文件；文件夹分享 = 打包下载整个文件夹）
+// 下载（文件分享 = 下载文件；文件夹分享不支持打包，跳回文件夹页多选下载）
 router.get("/f/:token/download", wrap(async (req, res) => {
   const share = await findShare(req.params.token);
   if (!share) {
@@ -348,7 +228,7 @@ router.get("/f/:token/download", wrap(async (req, res) => {
   const problem = shareProblem(share);
   if (problem) return await sendProblem(res, problem);
   if (needsPassword(req, share)) return res.redirect(302, `/f/${share.id}`);
-  if (share.folder_id) return await doFolderZip(req, res, share, parseSelection(req.query.ids));
+  if (share.folder_id) return res.redirect(302, `/f/${share.id}`);
   await doDownload(req, res, share);
 }));
 

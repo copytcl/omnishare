@@ -1536,7 +1536,7 @@
       (s.note ? '<span class="share-item-note" title="' + esc(s.note) + '">' + esc(s.note) + "</span>" : "") +
       '<span class="share-item-date">' + fmtDate(s.createdAt) + " 创建</span></div>" +
       '<div class="share-url-row"><input readonly value="' + esc(s.url) + '" onclick="this.select()">' +
-      '<button type="button" data-sact="copy">复制</button><button type="button" data-sact="copy-direct" title="' + (s.type === "folder" ? "打包下载直链" : "打开即下载的直链") + '">直链</button><button type="button" data-sact="qr">二维码</button></div>' +
+      '<button type="button" data-sact="copy">复制</button>' + (s.directUrl ? '<button type="button" data-sact="copy-direct" title="打开即下载的直链">直链</button>' : "") + '<button type="button" data-sact="qr">二维码</button></div>' +
       '<div class="share-item-meta"><span>访问 ' + s.viewCount + "</span><span>下载 " + s.downloadCount + (s.maxDownloads ? " / " + s.maxDownloads : "") + "</span>" +
       (s.expiresAt ? "<span>" + fmtDateTime(s.expiresAt) + " 到期</span>" : "<span>永久有效</span>") +
       (s.lastAccessAt ? "<span>最近访问 " + fmtDate(s.lastAccessAt) + "</span>" : "") +
@@ -1602,7 +1602,7 @@
       const act = btn.dataset.sact;
       try {
         if (act === "copy") copyToClipboard(s.url, "分享链接已复制");
-        else if (act === "copy-direct") copyToClipboard(s.directUrl, s.type === "folder" ? "打包下载直链已复制" : "直链已复制（打开即下载）");
+        else if (act === "copy-direct") { if (s.directUrl) copyToClipboard(s.directUrl, "直链已复制（打开即下载）"); }
         else if (act === "qr") showQr(s.url);
         else if (act === "reveal") {
           const code = item.querySelector(".pw-text");

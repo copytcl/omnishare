@@ -68,7 +68,7 @@ export function serializeShare(row, baseUrl, { includePassword = false, includeF
     fileId: row.file_id || null,
     folderId: row.folder_id || null,
     url: `${baseUrl}/f/${row.id}`,
-    directUrl: `${baseUrl}/f/${row.id}?dl=1`,
+    directUrl: isFolder ? null : `${baseUrl}/f/${row.id}?dl=1`,
     hasPassword: !!row.password_hash,
     expiresAt: row.expires_at || null,
     maxDownloads: row.max_downloads === null || row.max_downloads === undefined ? null : Number(row.max_downloads),

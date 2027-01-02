@@ -188,12 +188,10 @@ export function shareFolderPage({ siteName, share, folder, path = [], folders = 
       "</nav>"
     : "";
 
-  const folderRows = folders.map((fo) => `<div class="fshare-row fshare-folder-row">` +
-    `<label class="fshare-check" title="选择整个文件夹"><input type="checkbox" class="fshare-cb" value="${esc(fo.id)}" data-kind="folder" aria-label="选择 ${esc(fo.name)}"></label>` +
-    `<a class="fshare-link" href="${rootUrl}?folder=${encodeURIComponent(fo.id)}">` +
+  const folderRows = folders.map((fo) => `<a class="fshare-row fshare-folder-row" href="${rootUrl}?folder=${encodeURIComponent(fo.id)}">` +
     `<span class="fshare-ico folder">${svgIcon("folder")}</span>` +
     `<span class="fshare-main"><span class="fshare-name">${esc(fo.name)}</span><span class="fshare-meta">${Number(fo.file_count || 0)} 个文件</span></span>` +
-    `<span class="fshare-go">${svgIcon("chevronRight")}</span></a></div>`).join("");
+    `<span class="fshare-go">${svgIcon("chevronRight")}</span></a>`).join("");
 
   const fileRows = files.map((f) => {
     const pk = previewKind(f.name, f.mime);
@@ -208,7 +206,7 @@ export function shareFolderPage({ siteName, share, folder, path = [], folders = 
   }).join("");
 
   const hasItems = !!(folders.length || files.length);
-  const toolbar = hasItems
+  const toolbar = files.length
     ? `<div class="fshare-toolbar">` +
       `<label class="fshare-check"><input type="checkbox" id="fshare-all"><span>全选</span></label>` +
       `<span class="fshare-selnum" id="fshare-selnum">可多选下载</span>` +
@@ -241,7 +239,7 @@ ${brandHeader(siteName)}
     <div class="share-actions fshare-actions">
       <button class="btn-ghost" type="button" id="copy-link-btn">${svgIcon("link")} 复制链接</button>
     </div>
-    <p class="share-hint">${share.password_hash ? "已通过密码验证 · " : ""}勾选文件或文件夹后点「下载所选」，多个项目自动打包为 ZIP · 内容实时同步</p>
+    <p class="share-hint">${share.password_hash ? "已通过密码验证 · " : ""}勾选多个文件后点「下载所选」，逐个下载原文件 · 内容实时同步</p>
   </section>
   <footer class="share-footer">由 <strong>${esc(siteName)}</strong> 提供文件分享服务</footer>
 </main>
