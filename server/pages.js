@@ -239,7 +239,7 @@ ${brandHeader(siteName)}
     <div class="share-actions fshare-actions">
       <button class="btn-ghost" type="button" id="copy-link-btn">${svgIcon("link")} 复制链接</button>
     </div>
-    <p class="share-hint">${share.password_hash ? "已通过密码验证 · " : ""}勾选多个文件后点「下载所选」，逐个下载原文件 · 内容实时同步</p>
+    <p class="share-hint">${share.password_hash ? "已通过密码验证 · " : ""}内容实时同步</p>
   </section>
   <footer class="share-footer">由 <strong>${esc(siteName)}</strong> 提供文件分享服务</footer>
 </main>

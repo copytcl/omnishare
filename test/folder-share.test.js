@@ -241,7 +241,7 @@ test("文件夹分享下载：逐个下载文件，不打包 ZIP", async () => {
   const page = await pageText(state.anon, `/f/${state.share.id}`);
   assert.equal(page.status, 200);
   assert.match(page.html, /下载所选/);
-  assert.match(page.html, /逐个下载/);
+  assert.equal(page.html.includes("逐个下载"), false);
   assert.equal(page.html.includes("打包"), false);
   assert.equal((page.html.match(/class="fshare-cb"/g) || []).length, 2, "根目录 2 个文件（a.txt、c.txt）可勾选");
   assert.equal(page.html.includes('data-kind="folder"'), false);
