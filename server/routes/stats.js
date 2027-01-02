@@ -16,7 +16,7 @@ router.get("/stats", requireAuth, wrap(async (req, res) => {
   `).get(uid);
   const trash = await db.prepare("SELECT COUNT(*) AS c, COALESCE(SUM(size), 0) AS s FROM files WHERE owner_id = ? AND deleted_at IS NOT NULL").get(uid);
   const allDownloads = (await db.prepare("SELECT COALESCE(SUM(download_count), 0) AS d FROM files WHERE owner_id = ?").get(uid)).d;
-  const shares = await db.prepare("SELECT s.* FROM shares s JOIN files f ON f.id = s.file_id WHERE f.owner_id = ?").all(uid);
+  const shares = await db.prepare("SELECT s.* FROM shares s LEFT JOIN files f ON f.id = s.file_id LEFT JOIN folders fo ON fo.id = s.folder_id WHERE COALESCE(f.owner_id, fo.owner_id) = ?").all(uid);
   const activeShares = shares.filter((s) => shareStatus(s) === "active").length;
   const totalViews = shares.reduce((a, s) => a + Number(s.view_count || 0), 0);
 

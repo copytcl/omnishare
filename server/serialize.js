@@ -46,6 +46,7 @@ export function serializeFolder(row, extra = {}) {
     name: row.name,
     parentId: row.parent_id || null,
     fileCount: row.file_count !== undefined ? Number(row.file_count) : undefined,
+    shareCount: row.share_count !== undefined ? Number(row.share_count) : undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...extra,
@@ -60,9 +61,12 @@ export function shareStatus(s) {
 }
 
 export function serializeShare(row, baseUrl, { includePassword = false, includeFile = false } = {}) {
+  const isFolder = !!row.folder_id;
   const out = {
     id: row.id,
-    fileId: row.file_id,
+    type: isFolder ? "folder" : "file",
+    fileId: row.file_id || null,
+    folderId: row.folder_id || null,
     url: `${baseUrl}/f/${row.id}`,
     directUrl: `${baseUrl}/f/${row.id}?dl=1`,
     hasPassword: !!row.password_hash,
@@ -78,14 +82,23 @@ export function serializeShare(row, baseUrl, { includePassword = false, includeF
   };
   if (includePassword) out.password = row.password_enc ? decryptSecret(row.password_enc) : null;
   if (includeFile) {
-    out.file = {
-      id: row.file_id,
-      name: row.file_name,
-      size: Number(row.file_size),
-      kind: row.file_kind,
-      previewKind: row.file_preview_kind || previewKind(row.file_name, row.file_mime || ""),
-      deleted: !!row.file_deleted_at,
-    };
+    if (isFolder) {
+      out.folder = {
+        id: row.folder_id,
+        name: row.folder_name,
+        fileCount: row.folder_file_count !== undefined ? Number(row.folder_file_count) : undefined,
+        deleted: !!row.folder_deleted_at,
+      };
+    } else {
+      out.file = {
+        id: row.file_id,
+        name: row.file_name,
+        size: Number(row.file_size),
+        kind: row.file_kind,
+        previewKind: row.file_preview_kind || previewKind(row.file_name, row.file_mime || ""),
+        deleted: !!row.file_deleted_at,
+      };
+    }
   }
   return out;
 }

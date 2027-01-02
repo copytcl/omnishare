@@ -53,7 +53,7 @@ router.get("/", wrap(async (req, res) => {
       }
     }
     if (!kind || kind === "all") {
-      const fsel = "SELECT fo.*, (SELECT COUNT(*) FROM files cf WHERE cf.folder_id = fo.id AND cf.deleted_at IS NULL) AS file_count FROM folders fo";
+      const fsel = "SELECT fo.*, (SELECT COUNT(*) FROM files cf WHERE cf.folder_id = fo.id AND cf.deleted_at IS NULL) AS file_count, (SELECT COUNT(*) FROM shares sh WHERE sh.folder_id = fo.id AND sh.disabled = 0) AS share_count FROM folders fo";
       const frows = folderId
         ? await db.prepare(fsel + " WHERE fo.owner_id = ? AND fo.deleted_at IS NULL AND fo.parent_id = ? ORDER BY LOWER(fo.name) ASC").all(req.user.id, folderId)
         : await db.prepare(fsel + " WHERE fo.owner_id = ? AND fo.deleted_at IS NULL AND fo.parent_id IS NULL ORDER BY LOWER(fo.name) ASC").all(req.user.id);

@@ -5,6 +5,7 @@ import { previewKind } from "./media.js";
 import { VERSION } from "./config.js";
 
 const ICONS = {
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
   video: '<rect x="2.5" y="5" width="14" height="14" rx="3"/><path d="M16.5 10.5l5-3v9l-5-3z"/>',
   audio: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
@@ -24,6 +25,7 @@ const ICONS = {
   link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
   shield: '<path d="M12 2l8 3.5V11c0 5-3.3 8.7-8 11-4.7-2.3-8-6-8-11V5.5z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
   check: '<path d="M20 6L9 17l-5-5"/>',
+  chevronRight: '<path d="M9 6l6 6-6 6"/>',
 };
 
 export function svgIcon(name, cls = "") {
@@ -85,7 +87,9 @@ ${brandHeader(siteName)}
   return docShell({ title: `${title} · ${siteName}`, body });
 }
 
-export function sharePasswordPage({ siteName, share, fileName, fileSize, wrong = false, next = "", tooMany = false }) {
+export function sharePasswordPage({ siteName, share, fileName, fileSize, metaText = "", tipText = "", wrong = false, next = "", tooMany = false }) {
+  const meta = metaText || `${formatBytes(fileSize)} · 此文件受密码保护`;
+  const tip = tipText || "验证通过后即可预览和下载文件";
   const body = `
 ${brandHeader(siteName)}
 <main class="share-center">
@@ -94,11 +98,11 @@ ${brandHeader(siteName)}
       <span class="pw-lock">${svgIcon("lock")}</span>
       <div>
         <div class="pw-name">${esc(fileName)}</div>
-        <div class="pw-meta">${formatBytes(fileSize)} · 此文件受密码保护</div>
+        <div class="pw-meta">${esc(meta)}</div>
       </div>
     </div>
     <h1>请输入分享密码</h1>
-    <p class="pw-tip">验证通过后即可预览和下载文件</p>
+    <p class="pw-tip">${esc(tip)}</p>
     ${wrong ? `<div class="pw-error">${tooMany ? "尝试次数过多，请 10 分钟后再试" : "密码不正确，请重新输入"}</div>` : ""}
     <form method="post" action="/f/${esc(share.id)}/unlock" class="pw-form" autocomplete="off">
       <input type="hidden" name="next" value="${esc(next)}">
@@ -107,7 +111,7 @@ ${brandHeader(siteName)}
     </form>
   </section>
 </main>
-<footer class="share-footer">${esc(siteName)} · 受密码保护的文件分享</footer>`;
+<footer class="share-footer">${esc(siteName)} · 受密码保护的分享</footer>`;
   return docShell({ title: `密码验证 · ${fileName}`, body });
 }
 
@@ -168,4 +172,70 @@ ${brandHeader(siteName)}
 <script src="/static/share.js?v=${VERSION}"></script>`;
 
   return docShell({ title: `${file.name} · ${siteName}`, desc: `${file.name}（${formatBytes(file.size)}）`, head, body, noindex: !!share.password_hash });
+}
+
+export function shareFolderPage({ siteName, share, folder, path = [], folders = [], files = [], ownerName }) {
+  const rootUrl = `/f/${share.id}`;
+  const expiresChip = share.expires_at
+    ? `<span class="chip">${svgIcon("clock")} ${esc(new Date(share.expires_at).toLocaleString("zh-CN", { hour12: false }))} 到期</span>` : "";
+  const limitChip = share.max_downloads
+    ? `<span class="chip">${svgIcon("download")} 限 ${share.max_downloads} 次下载 · 已用 ${share.download_count} 次</span>` : "";
+  const lockChip = share.password_hash ? `<span class="chip">${svgIcon("lock")} 密码保护</span>` : "";
+  const crumbs = path.length > 1
+    ? `<nav class="fshare-crumbs" aria-label="文件夹路径"><a href="${rootUrl}">${svgIcon("folder")}<span>${esc(path[0].name)}</span></a>` +
+      path.slice(1).map((p, i) => `<span class="sep">${svgIcon("chevronRight")}</span>` +
+        (i === path.length - 2 ? `<span class="cur">${esc(p.name)}</span>` : `<a href="${rootUrl}?folder=${encodeURIComponent(p.id)}">${esc(p.name)}</a>`)).join("") +
+      "</nav>"
+    : "";
+
+  const folderRows = folders.map((fo) => `<a class="fshare-row fshare-folder" href="${rootUrl}?folder=${encodeURIComponent(fo.id)}">` +
+    `<span class="fshare-ico folder">${svgIcon("folder")}</span>` +
+    `<span class="fshare-main"><span class="fshare-name">${esc(fo.name)}</span><span class="fshare-meta">${Number(fo.file_count || 0)} 个文件</span></span>` +
+    `<span class="fshare-go">${svgIcon("chevronRight")}</span></a>`).join("");
+
+  const fileRows = files.map((f) => {
+    const pk = previewKind(f.name, f.mime);
+    const icon = kindToIcon(pk);
+    const ext = (f.name.includes(".") ? f.name.split(".").pop() : "").toUpperCase().slice(0, 5) || "FILE";
+    const dateStr = new Date(f.updated_at || f.created_at).toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
+    return `<div class="fshare-row">` +
+      `<span class="fshare-ico">${svgIcon(icon)}</span>` +
+      `<span class="fshare-main"><span class="fshare-name" title="${esc(f.name)}">${esc(f.name)}</span><span class="fshare-meta">${formatBytes(f.size)} · ${esc(ext)} · ${esc(dateStr)}</span></span>` +
+      `<a class="fshare-dl" href="${rootUrl}/file/${encodeURIComponent(f.id)}/download" aria-label="下载 ${esc(f.name)}">${svgIcon("download")}<span>下载</span></a></div>`;
+  }).join("");
+
+  const empty = (!folders.length && !files.length)
+    ? `<div class="fshare-empty">${svgIcon("folder")}<p>这个文件夹里还没有文件</p></div>` : "";
+  const list = (folders.length || files.length) ? `<div class="fshare-list">${folderRows}${fileRows}</div>` : empty;
+
+  const head = `
+<meta property="og:title" content="${esc(folder.name)}">
+<meta property="og:description" content="${files.length} 个文件 · 来自 ${esc(siteName)} 的文件夹分享">
+<meta property="og:type" content="website">`;
+
+  const body = `
+${brandHeader(siteName)}
+<main class="share-wrap">
+  <section class="share-card main-card">
+    <div class="share-head">
+      <div class="file-avatar avatar-folder">${svgIcon("folder")}</div>
+      <div class="share-title">
+        <h1 title="${esc(folder.name)}">${esc(folder.name)}</h1>
+        <p><strong>${files.length} 个文件</strong>${folders.length ? `<span class="dot">·</span>${folders.length} 个文件夹` : ""}<span class="dot">·</span>由 ${esc(ownerName)} 分享</p>
+        <div class="chips">${lockChip}${expiresChip}${limitChip}</div>
+      </div>
+    </div>
+    ${crumbs}
+    ${list}
+    <div class="share-actions">
+      <a class="btn-primary btn-download" href="${rootUrl}/download">${svgIcon("download")} 打包下载</a>
+      <button class="btn-ghost" type="button" id="copy-link-btn">${svgIcon("link")} 复制链接</button>
+    </div>
+    <p class="share-hint">${share.password_hash ? "已通过密码验证 · " : ""}文件夹内容实时同步，分享者增减文件后刷新本页即可看到</p>
+  </section>
+  <footer class="share-footer">由 <strong>${esc(siteName)}</strong> 提供文件分享服务</footer>
+</main>
+<script src="/static/share.js?v=${VERSION}"></script>`;
+
+  return docShell({ title: `${folder.name} · ${siteName}`, desc: `${folder.name}（文件夹分享）`, head, body, noindex: !!share.password_hash });
 }

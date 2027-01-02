@@ -12,5 +12,7 @@ export async function purgeTrash() {
   }
   // 已删除的文件夹超过保留期后清理记录（里面的文件已随回收站流程处理）
   await db.prepare("DELETE FROM folders WHERE deleted_at IS NOT NULL AND deleted_at < ?").run(cutoff);
+  // 清理指向已不存在文件夹的分享记录
+  await db.prepare("DELETE FROM shares WHERE folder_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.id = shares.folder_id)").run();
   return rows.length;
 }

@@ -1,4 +1,4 @@
-// 分享链接管理：一条链接一份独立配置（密码、到期时间、下载次数上限、启停）
+// 分享链接管理：一条链接一份独立配置（文件 / 文件夹，密码、到期时间、下载次数上限、启停）
 import { Router } from "express";
 import { db, audit } from "../db.js";
 import { requireAuth } from "../auth.js";
@@ -15,15 +15,23 @@ async function ownFile(req, id) {
   return row;
 }
 
-async function ownShare(req, id) {
-  const row = await db.prepare(`
-    SELECT s.*, f.name AS file_name, f.size AS file_size, f.kind AS file_kind, f.mime AS file_mime,
-           f.deleted_at AS file_deleted_at, f.owner_id AS owner_id
-    FROM shares s JOIN files f ON f.id = s.file_id
-    WHERE s.id = ? AND f.owner_id = ?
-  `).get(String(id), req.user.id);
-  if (!row) throw new HttpError(404, "分享链接不存在");
+async function ownFolder(req, id) {
+  const row = await db.prepare("SELECT * FROM folders WHERE id = ? AND owner_id = ?").get(String(id), req.user.id);
+  if (!row || row.deleted_at) throw new HttpError(404, "文件夹不存在");
   return row;
+}
+
+async function ownShare(req, id) {
+  const share = await db.prepare("SELECT * FROM shares WHERE id = ?").get(String(id));
+  if (!share) throw new HttpError(404, "分享链接不存在");
+  if (share.folder_id) {
+    const fo = await db.prepare("SELECT * FROM folders WHERE id = ? AND owner_id = ?").get(share.folder_id, req.user.id);
+    if (!fo) throw new HttpError(404, "分享链接不存在");
+    return { ...share, folder_name: fo.name, folder_deleted_at: fo.deleted_at };
+  }
+  const f = await db.prepare("SELECT * FROM files WHERE id = ? AND owner_id = ?").get(share.file_id, req.user.id);
+  if (!f) throw new HttpError(404, "分享链接不存在");
+  return { ...share, file_name: f.name, file_deleted_at: f.deleted_at };
 }
 
 /** 解析并校验分享配置；partial=true 用于 PATCH（只更新出现的字段） */
@@ -73,15 +81,15 @@ function parseShareOptions(body, partial = false) {
   return out;
 }
 
-async function insertShare(file, body, userId) {
+async function insertShare({ fileId = null, folderId = null }, body, userId) {
   const opts = parseShareOptions(body || {});
   let id = newId(10);
   while (await db.prepare("SELECT 1 FROM shares WHERE id = ?").get(id)) id = newId(10);
   await db.prepare(`
-    INSERT INTO shares (id, file_id, created_by, password_hash, password_enc, expires_at, max_downloads, disabled, note, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO shares (id, file_id, folder_id, created_by, password_hash, password_enc, expires_at, max_downloads, disabled, note, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
-    id, file.id, userId,
+    id, fileId, folderId, userId,
     opts.password_hash ?? null, opts.password_enc ?? null,
     opts.expires_at ?? null, opts.max_downloads ?? null,
     opts.disabled ?? 0, opts.note ?? "", nowIso()
@@ -96,11 +104,11 @@ router.get("/files/:id/shares", requireAuth, wrap(async (req, res) => {
   res.json({ shares: rows.map((s) => serializeShare(s, baseUrlOf(req))) });
 }));
 
-// 新建分享
+// 新建文件分享
 router.post("/files/:id/shares", requireAuth, wrap(async (req, res) => {
   const file = await ownFile(req, req.params.id);
   if (file.deleted_at) throw new HttpError(400, "回收站中的文件不能分享");
-  const share = await insertShare(file, req.body || {}, req.user.id);
+  const share = await insertShare({ fileId: file.id }, req.body || {}, req.user.id);
   audit(req.user.id, "share.create", `创建分享链接：${file.name} → /f/${share.id}`, clientIp(req));
   res.status(201).json({ share: serializeShare(share, baseUrlOf(req)) });
 }));
@@ -111,19 +119,41 @@ router.post("/files/:id/quick-link", requireAuth, wrap(async (req, res) => {
   if (file.deleted_at) throw new HttpError(400, "回收站中的文件不能分享");
   const existing = (await db.prepare("SELECT * FROM shares WHERE file_id = ? ORDER BY created_at DESC").all(file.id)).find((s) => shareStatus(s) === "active");
   if (existing) return res.json({ share: serializeShare(existing, baseUrlOf(req)), created: false });
-  const share = await insertShare(file, {}, req.user.id);
+  const share = await insertShare({ fileId: file.id }, {}, req.user.id);
   res.status(201).json({ share: serializeShare(share, baseUrlOf(req)), created: true });
 }));
 
-// 我创建的所有分享
+// 某文件夹的全部分享
+router.get("/folders/:id/shares", requireAuth, wrap(async (req, res) => {
+  const folder = await ownFolder(req, req.params.id);
+  const rows = await db.prepare("SELECT * FROM shares WHERE folder_id = ? ORDER BY created_at DESC").all(folder.id);
+  res.json({ shares: rows.map((s) => serializeShare(s, baseUrlOf(req))) });
+}));
+
+// 新建文件夹分享（内容实时同步：分享页始终按文件夹当前内容展示）
+router.post("/folders/:id/shares", requireAuth, wrap(async (req, res) => {
+  const folder = await ownFolder(req, req.params.id);
+  const share = await insertShare({ folderId: folder.id }, req.body || {}, req.user.id);
+  audit(req.user.id, "share.create", `创建文件夹分享链接：${folder.name} → /f/${share.id}`, clientIp(req));
+  res.status(201).json({ share: serializeShare(share, baseUrlOf(req)) });
+}));
+
+// 我创建的所有分享（文件 + 文件夹）
 router.get("/shares", requireAuth, wrap(async (req, res) => {
-  const rows = await db.prepare(`
+  const fileRows = await db.prepare(`
     SELECT s.*, f.name AS file_name, f.size AS file_size, f.kind AS file_kind, f.mime AS file_mime, f.deleted_at AS file_deleted_at
     FROM shares s JOIN files f ON f.id = s.file_id
     WHERE f.owner_id = ?
-    ORDER BY s.created_at DESC
-    LIMIT 500
   `).all(req.user.id);
+  const folderRows = await db.prepare(`
+    SELECT s.*, fo.name AS folder_name, fo.deleted_at AS folder_deleted_at,
+           (SELECT COUNT(*) FROM files ff WHERE ff.folder_id = s.folder_id AND ff.deleted_at IS NULL) AS folder_file_count
+    FROM shares s JOIN folders fo ON fo.id = s.folder_id
+    WHERE fo.owner_id = ?
+  `).all(req.user.id);
+  const rows = fileRows.concat(folderRows)
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+    .slice(0, 500);
   res.json({ shares: rows.map((s) => serializeShare(s, baseUrlOf(req), { includeFile: true })) });
 }));
 
@@ -140,11 +170,12 @@ router.patch("/shares/:id", requireAuth, wrap(async (req, res) => {
 router.delete("/shares/:id", requireAuth, wrap(async (req, res) => {
   const share = await ownShare(req, req.params.id);
   await db.prepare("DELETE FROM shares WHERE id = ?").run(share.id);
-  audit(req.user.id, "share.delete", `删除分享链接：${share.file_name} → /f/${share.id}`, clientIp(req));
+  const target = share.folder_id ? `文件夹「${share.folder_name}」` : share.file_name;
+  audit(req.user.id, "share.delete", `删除分享链接：${target} → /f/${share.id}`, clientIp(req));
   res.json({ ok: true });
 }));
 
-// 查看分享密码原文（仅文件所有者）
+// 查看分享密码原文（仅所有者）
 router.post("/shares/:id/reveal", requireAuth, wrap(async (req, res) => {
   const share = await ownShare(req, req.params.id);
   res.json({ password: share.password_enc ? decryptSecret(share.password_enc) : null });

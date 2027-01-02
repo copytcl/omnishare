@@ -622,9 +622,11 @@
     return '<article class="file-card folder-card" data-folder-id="' + fo.id + '">' +
       '<div class="card-thumb folder-thumb">' + icon("folder", "thumb-icon") + '<span class="kind-tag">' + esc(cnt) + "</span></div>" +
       '<div class="card-body"><div class="card-name" title="' + esc(fo.name) + '">' + esc(fo.name) + "</div>" +
-      '<div class="card-meta"><span>' + (fo.fileCount != null ? fo.fileCount + " 个文件" : "文件夹") + "</span><span>·</span><span>" + fmtDate(fo.updatedAt || fo.createdAt) + " 修改</span></div></div>" +
+      '<div class="card-meta"><span>' + (fo.fileCount != null ? fo.fileCount + " 个文件" : "文件夹") + "</span><span>·</span><span>" + fmtDate(fo.updatedAt || fo.createdAt) + " 修改</span>" +
+      (fo.shareCount > 0 ? '<span class="badge">' + fo.shareCount + " 条分享</span>" : "") + "</div></div>" +
       '<div class="card-actions">' +
       '<button class="btn-mini" type="button" data-action="open-folder" data-folder-id="' + fo.id + '">' + icon("folder") + "<span>打开</span></button>" +
+      '<button class="btn-mini" type="button" data-action="share-folder" data-folder-id="' + fo.id + '">' + icon("link") + "<span>分享</span></button>" +
       '<button class="btn-mini icon-only" type="button" data-action="folder-menu" data-folder-id="' + fo.id + '" title="更多操作">' + icon("more") + "</button>" +
       "</div></article>";
   }
@@ -632,9 +634,9 @@
     return '<div class="file-row folder-row" data-folder-id="' + fo.id + '">' +
       "<span></span>" +
       '<div class="row-thumb folder-thumb">' + icon("folder") + "</div>" +
-      '<div style="min-width:0"><div class="row-name" title="' + esc(fo.name) + '">' + esc(fo.name) + '</div><div class="row-sub">文件夹' + (fo.fileCount ? " · " + fo.fileCount + " 个文件" : "") + (fo.updatedAt ? " · " + fmtDateTime(fo.updatedAt) + " 修改" : "") + "</div></div>" +
+      '<div style="min-width:0"><div class="row-name" title="' + esc(fo.name) + '">' + esc(fo.name) + '</div><div class="row-sub">文件夹' + (fo.fileCount ? " · " + fo.fileCount + " 个文件" : "") + (fo.shareCount ? " · " + fo.shareCount + " 条分享" : "") + (fo.updatedAt ? " · " + fmtDateTime(fo.updatedAt) + " 修改" : "") + "</div></div>" +
       '<span class="row-cell"></span><span class="row-cell"></span><span class="row-cell"></span>' +
-      '<div class="row-actions"><button class="icon-btn" type="button" data-action="folder-menu" data-folder-id="' + fo.id + '" title="更多操作">' + icon("more") + "</button></div></div>";
+      '<div class="row-actions"><button class="icon-btn" type="button" data-action="share-folder" data-folder-id="' + fo.id + '" title="分享文件夹">' + icon("link") + '</button><button class="icon-btn" type="button" data-action="folder-menu" data-folder-id="' + fo.id + '" title="更多操作">' + icon("more") + "</button></div></div>";
   }
   function crumbsHtml() {
     if (S.view !== "files") return "";
@@ -973,6 +975,7 @@
   function openFolderMenu(fo, anchor) {
     openMenu(anchor, [
       { label: "打开", icon: "folder", onClick: () => navigateFolder(fo.id) },
+      { label: "分享文件夹", icon: "link", onClick: () => openShareModal(fo, "folder") },
       { sep: true },
       { label: "重命名", icon: "edit", onClick: () => renameFolder(fo) },
       { label: "移动到…", icon: "move", onClick: () => moveFolder(fo) },
@@ -1533,7 +1536,7 @@
       (s.note ? '<span class="share-item-note" title="' + esc(s.note) + '">' + esc(s.note) + "</span>" : "") +
       '<span class="share-item-date">' + fmtDate(s.createdAt) + " 创建</span></div>" +
       '<div class="share-url-row"><input readonly value="' + esc(s.url) + '" onclick="this.select()">' +
-      '<button type="button" data-sact="copy">复制</button><button type="button" data-sact="copy-direct" title="打开即下载的直链">直链</button><button type="button" data-sact="qr">二维码</button></div>' +
+      '<button type="button" data-sact="copy">复制</button><button type="button" data-sact="copy-direct" title="' + (s.type === "folder" ? "打包下载直链" : "打开即下载的直链") + '">直链</button><button type="button" data-sact="qr">二维码</button></div>' +
       '<div class="share-item-meta"><span>访问 ' + s.viewCount + "</span><span>下载 " + s.downloadCount + (s.maxDownloads ? " / " + s.maxDownloads : "") + "</span>" +
       (s.expiresAt ? "<span>" + fmtDateTime(s.expiresAt) + " 到期</span>" : "<span>永久有效</span>") +
       (s.lastAccessAt ? "<span>最近访问 " + fmtDate(s.lastAccessAt) + "</span>" : "") +
@@ -1541,11 +1544,14 @@
       "</div>" +
       '<div class="share-item-actions"><button type="button" data-sact="toggle">' + (s.disabled ? "启用链接" : "停用链接") + '</button><button type="button" data-sact="delete" class="danger">删除链接</button></div></div>';
   }
-  async function openShareModal(f) {
+  async function openShareModal(f, type) {
     closeMenu();
-    const v = fileVisual(f);
+    const isFolder = type === "folder";
+    const targetPath = (isFolder ? "/api/folders/" : "/api/files/") + f.id;
+    const v = isFolder ? { thumbClass: "c-folder", icon: "folder" } : fileVisual(f);
+    const targetMeta = isFolder ? "文件夹 · 内容随文件夹增减实时同步" : fmtSize(f.size) + " · 每条链接都有独立的密码、有效期和下载次数限制";
     const body =
-      '<div class="share-file-line"><span class="p-ico ' + v.thumbClass + '">' + icon(v.icon) + '</span><div style="min-width:0"><div class="sfl-name">' + esc(f.name) + '</div><div class="sfl-meta">' + fmtSize(f.size) + " · 每条链接都有独立的密码、有效期和下载次数限制</div></div></div>" +
+      '<div class="share-file-line"><span class="p-ico ' + v.thumbClass + '">' + icon(v.icon) + '</span><div style="min-width:0"><div class="sfl-name">' + esc(f.name) + '</div><div class="sfl-meta">' + esc(targetMeta) + "</div></div></div>" +
       '<form class="share-form" id="share-form" autocomplete="off">' +
       '<div class="share-form-title">' + icon("plus") + ' 新建分享链接</div>' +
       '<div class="field-row"><div class="field"><label>访问密码（可选）</label><div class="pw-input-wrap"><input class="input" id="sf-password" maxlength="64" placeholder="留空表示不需要密码"><button type="button" class="pw-dice" id="sf-dice" title="随机生成 8 位密码">' + icon("dice") + '</button></div></div>' +
@@ -1556,7 +1562,7 @@
       '<div class="form-error" id="sf-error" hidden></div>' +
       '<button class="btn btn-primary btn-sm" type="submit" id="sf-submit">' + icon("link") + ' 创建分享链接</button></form>' +
       '<div class="share-list-title"><span>已有链接</span><span id="share-count"></span></div><div id="share-items"><div class="empty-mini">加载中…</div></div>';
-    const m = openModal({ title: "分享文件", body: body, size: "lg" });
+    const m = openModal({ title: isFolder ? "分享文件夹" : "分享文件", body: body, size: "lg" });
     const modal = m.modal || m.overlay.querySelector(".modal");
     let shares = [];
     const itemsEl = modal.querySelector("#share-items"), countEl = modal.querySelector("#share-count"), errEl = modal.querySelector("#sf-error");
@@ -1583,7 +1589,7 @@
       const note = modal.querySelector("#sf-note").value.trim(); if (note) payload.note = note;
       const btn = modal.querySelector("#sf-submit"); btn.disabled = true;
       try {
-        const res = await api("POST", "/api/files/" + f.id + "/shares", payload);
+        const res = await api("POST", targetPath + "/shares", payload);
         shares.unshift(res.share); draw();
         modal.querySelector("#share-form").reset(); modal.querySelector("#sf-custom-wrap").hidden = true;
         f.shareCount = (f.shareCount || 0) + 1;
@@ -1596,7 +1602,7 @@
       const act = btn.dataset.sact;
       try {
         if (act === "copy") copyToClipboard(s.url, "分享链接已复制");
-        else if (act === "copy-direct") copyToClipboard(s.directUrl, "直链已复制（打开即下载）");
+        else if (act === "copy-direct") copyToClipboard(s.directUrl, s.type === "folder" ? "打包下载直链已复制" : "直链已复制（打开即下载）");
         else if (act === "qr") showQr(s.url);
         else if (act === "reveal") {
           const code = item.querySelector(".pw-text");
@@ -1617,7 +1623,7 @@
         }
       } catch (err) { toast(err.message, "error"); }
     });
-    try { const data = await api("GET", "/api/files/" + f.id + "/shares"); shares = data.shares || []; draw(); }
+    try { const data = await api("GET", targetPath + "/shares"); shares = data.shares || []; draw(); }
     catch (err) { itemsEl.innerHTML = '<div class="empty-mini">' + esc(err.message) + "</div>"; }
   }
   async function showQr(url) {
@@ -1654,15 +1660,21 @@
     const active = shares.filter((s) => s.status === "active").length;
     $("#view-sub").textContent = "共 " + shares.length + " 条 · " + active + " 条有效";
     if (!shares.length) {
-      $("#view").innerHTML = '<div class="empty"><div class="empty-ico">' + icon("link") + "</div><h3>还没有分享链接</h3><p>在文件卡片上点击「分享」，就能为文件创建一条带密码、有效期和次数限制的分享链接</p><a class=\"btn btn-primary\" href=\"#/files\">去选择文件</a></div>";
+      $("#view").innerHTML = '<div class="empty"><div class="empty-ico">' + icon("link") + "</div><h3>还没有分享链接</h3><p>在文件或文件夹上点击「分享」，就能创建一条带密码、有效期和次数限制的分享链接</p><a class=\"btn btn-primary\" href=\"#/files\">去选择文件</a></div>";
       return;
     }
     const statusText = { active: "有效", expired: "已过期", disabled: "已停用", exhausted: "次数用完" };
     $("#view").innerHTML = '<div class="view-head"><h2>全部分享</h2><p>' + active + " 条有效 / 共 " + shares.length + ' 条</p></div><div class="share-cards">' + shares.map((s) => {
-      const v = fileVisual({ name: s.file.name, previewKind: s.file.previewKind || "none", mime: "" });
+      const isFolder = s.type === "folder";
+      const tgt = (isFolder ? s.folder : s.file) || { name: isFolder ? "文件夹" : "文件", deleted: true };
+      const v = isFolder ? { thumbClass: "c-folder", icon: "folder", ext: "文件夹" } : fileVisual({ name: tgt.name, previewKind: tgt.previewKind || "none", mime: "" });
+      const deletedPill = tgt.deleted ? (isFolder ? ' <span class="status-pill status-disabled">文件夹已删除</span>' : ' <span class="status-pill status-disabled">文件在回收站</span>') : "";
+      const sub = isFolder
+        ? "文件夹" + (tgt.fileCount != null ? " · " + tgt.fileCount + " 个文件" : "") + " · 创建于 " + fmtDateTime(s.createdAt)
+        : fmtSize(tgt.size) + " · " + esc(v.ext) + " · 创建于 " + fmtDateTime(s.createdAt);
       return '<div class="share-card-row">' +
         '<div class="scr-top"><span class="scr-ico ' + v.thumbClass + '">' + icon(v.icon) + "</span>" +
-        '<div class="scr-file"><div class="scr-name">' + esc(s.file.name) + (s.file.deleted ? ' <span class="status-pill status-disabled">文件在回收站</span>' : "") + '</div><div class="scr-sub">' + fmtSize(s.file.size) + " · " + esc(v.ext) + " · 创建于 " + fmtDateTime(s.createdAt) + "</div></div>" +
+        '<div class="scr-file"><div class="scr-name">' + esc(tgt.name) + deletedPill + '</div><div class="scr-sub">' + sub + "</div></div>" +
         '<span class="status-pill status-' + s.status + '">' + statusText[s.status] + "</span></div>" +
         '<div class="scr-bottom"><code class="scr-url">' + esc(s.url) + "</code>" +
         '<span class="scr-stat">访问 ' + s.viewCount + " · 下载 " + s.downloadCount + (s.maxDownloads ? "/" + s.maxDownloads : "") + (s.expiresAt ? " · " + fmtDateTime(s.expiresAt) + " 到期" : "") + "</span>" +
@@ -1962,6 +1974,7 @@
         case "open-folder": navigateFolder(el.dataset.folderId || el.dataset.id || null); break;
         case "folder-up": { const n = (S.folderPath || []).length; navigateFolder(n >= 2 ? S.folderPath[n - 2].id : null); break; }
         case "folder-menu": e.stopPropagation(); { const fo = findFolder(el.dataset.folderId); if (fo) openFolderMenu(fo, el); } break;
+        case "share-folder": { const fo = findFolder(el.dataset.folderId); if (fo) await openShareModal(fo, "folder"); break; }
         case "filter": if (S.query.kind === el.dataset.kind) return; S.query.kind = el.dataset.kind; S.page = 1; await reloadFilesView(); break;
         case "sort-dir": S.query.order = S.query.order === "asc" ? "desc" : "asc"; S.page = 1; await reloadFilesView(); break;
         case "layout": setLayout(el.dataset.layout); break;

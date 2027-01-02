@@ -63,7 +63,8 @@ CREATE INDEX IF NOT EXISTS idx_folders_owner ON folders(owner_id, deleted_at);
 
 CREATE TABLE IF NOT EXISTS shares (
   id             TEXT PRIMARY KEY,
-  file_id        TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id        TEXT REFERENCES files(id) ON DELETE CASCADE,
+  folder_id      TEXT REFERENCES folders(id) ON DELETE CASCADE,
   created_by     TEXT NOT NULL,
   password_hash  TEXT,
   password_enc   TEXT,
@@ -199,7 +200,8 @@ CREATE INDEX IF NOT EXISTS idx_folders_owner ON folders(owner_id, deleted_at);
 
 CREATE TABLE IF NOT EXISTS shares (
   id             TEXT PRIMARY KEY,
-  file_id        TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id        TEXT REFERENCES files(id) ON DELETE CASCADE,
+  folder_id      TEXT REFERENCES folders(id) ON DELETE CASCADE,
   created_by     TEXT NOT NULL,
   password_hash  TEXT,
   password_enc   TEXT,
@@ -311,6 +313,9 @@ if (isPostgres) {
   await pool.query("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS folder_id TEXT");
   await pool.query("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS storage_key TEXT");
   await pool.query("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS s3_upload_id TEXT");
+  await pool.query("ALTER TABLE shares ALTER COLUMN file_id DROP NOT NULL");
+  await pool.query("ALTER TABLE shares ADD COLUMN IF NOT EXISTS folder_id TEXT");
+  await pool.query("CREATE INDEX IF NOT EXISTS idx_shares_folder ON shares(folder_id)");
   try { await pool.query("CREATE INDEX IF NOT EXISTS idx_files_folder ON files(owner_id, folder_id)"); } catch {}
   console.log("[db] 使用 PostgreSQL 数据库");
 } else {
@@ -351,6 +356,46 @@ if (isPostgres) {
   if (!colsOf("uploads").includes("folder_id")) sqlite.exec("ALTER TABLE uploads ADD COLUMN folder_id TEXT");
   if (!colsOf("uploads").includes("storage_key")) sqlite.exec("ALTER TABLE uploads ADD COLUMN storage_key TEXT");
   if (!colsOf("uploads").includes("s3_upload_id")) sqlite.exec("ALTER TABLE uploads ADD COLUMN s3_upload_id TEXT");
+  // 旧库升级：shares.file_id 允许为空并新增 folder_id（SQLite 需重建表才能去掉 NOT NULL）
+  const shareCols = sqlite.prepare("PRAGMA table_info(shares)").all();
+  const shareFileCol = shareCols.find((c) => c.name === "file_id");
+  const hasFolderCol = shareCols.some((c) => c.name === "folder_id");
+  if (!hasFolderCol || (shareFileCol && shareFileCol.notnull)) {
+    sqlite.exec("PRAGMA foreign_keys = OFF");
+    sqlite.exec("BEGIN");
+    try {
+      sqlite.exec("DROP TABLE IF EXISTS shares_new");
+      sqlite.exec(`CREATE TABLE shares_new (
+        id             TEXT PRIMARY KEY,
+        file_id        TEXT REFERENCES files(id) ON DELETE CASCADE,
+        folder_id      TEXT REFERENCES folders(id) ON DELETE CASCADE,
+        created_by     TEXT NOT NULL,
+        password_hash  TEXT,
+        password_enc   TEXT,
+        expires_at     TEXT,
+        max_downloads  INTEGER,
+        download_count INTEGER NOT NULL DEFAULT 0,
+        view_count     INTEGER NOT NULL DEFAULT 0,
+        disabled       INTEGER NOT NULL DEFAULT 0,
+        note           TEXT NOT NULL DEFAULT '',
+        created_at     TEXT NOT NULL,
+        last_access_at TEXT
+      )`);
+      sqlite.exec(`INSERT INTO shares_new (id, file_id, folder_id, created_by, password_hash, password_enc, expires_at, max_downloads, download_count, view_count, disabled, note, created_at, last_access_at)
+        SELECT id, file_id, ${hasFolderCol ? "folder_id" : "NULL"}, created_by, password_hash, password_enc, expires_at, max_downloads, download_count, view_count, disabled, note, created_at, last_access_at FROM shares`);
+      sqlite.exec("DROP TABLE shares");
+      sqlite.exec("ALTER TABLE shares_new RENAME TO shares");
+      sqlite.exec("CREATE INDEX IF NOT EXISTS idx_shares_file ON shares(file_id)");
+      sqlite.exec("CREATE INDEX IF NOT EXISTS idx_shares_folder ON shares(folder_id)");
+      sqlite.exec("COMMIT");
+    } catch (e) {
+      sqlite.exec("ROLLBACK");
+      sqlite.exec("PRAGMA foreign_keys = ON");
+      throw e;
+    }
+    sqlite.exec("PRAGMA foreign_keys = ON");
+  }
+  sqlite.exec("CREATE INDEX IF NOT EXISTS idx_shares_folder ON shares(folder_id)");
   sqlite.exec("CREATE INDEX IF NOT EXISTS idx_files_folder ON files(owner_id, folder_id)");
 }
 

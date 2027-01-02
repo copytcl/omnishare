@@ -91,7 +91,35 @@ html, body { margin: 0; padding: 0; }
 .avatar-archive { background: linear-gradient(140deg, #a78bfa, #6d28d9); }
 .avatar-book { background: linear-gradient(140deg, #14b8a6, #0f766e); }
 .avatar-code { background: linear-gradient(140deg, #06b6d4, #0369a1); }
+.avatar-folder { background: linear-gradient(140deg, #f59e0b, #d97706); }
 .avatar-file { background: linear-gradient(140deg, #64748b, #334155); }
+
+/* 文件夹分享页：路径、列表与下载 */
+.fshare-crumbs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; margin: 0 0 14px; color: var(--muted); }
+.fshare-crumbs a { color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; gap: 5px; }
+.fshare-crumbs a:hover { color: var(--ink); }
+.fshare-crumbs .ico { width: 15px; height: 15px; }
+.fshare-crumbs .sep { opacity: .45; display: inline-flex; }
+.fshare-crumbs .sep .ico { width: 14px; height: 14px; }
+.fshare-crumbs .cur { color: var(--ink); font-weight: 600; }
+.fshare-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; margin-bottom: 20px; background: var(--chip-bg); }
+.fshare-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--line); text-decoration: none; color: var(--ink); min-width: 0; }
+.fshare-row:last-child { border-bottom: 0; }
+a.fshare-row:hover { background: rgba(124, 92, 255, .08); }
+.fshare-ico { flex: none; width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; background: rgba(124, 92, 255, .14); color: #a5b4fc; }
+.fshare-ico .ico { width: 20px; height: 20px; }
+.fshare-ico.folder { background: rgba(245, 158, 11, .18); color: #fbbf24; }
+.fshare-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.fshare-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fshare-meta { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fshare-go { flex: none; color: var(--hint); display: flex; }
+.fshare-go .ico { width: 16px; height: 16px; }
+.fshare-dl { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 8px 13px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--ink); text-decoration: none; border: 1px solid var(--ghost-border); background: var(--ghost-bg); }
+.fshare-dl:hover { background: var(--chip-bg); }
+.fshare-dl .ico { width: 16px; height: 16px; }
+.fshare-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 34px 16px; color: var(--muted); font-size: 14px; text-align: center; }
+.fshare-empty .ico { width: 32px; height: 32px; opacity: .6; }
+.fshare-empty p { margin: 0; }
 
 .share-title { min-width: 0; flex: 1; }
 .share-title h1 { margin: 2px 0 8px; font-size: clamp(18px, 2.4vw, 24px); line-height: 1.35; word-break: break-all; font-weight: 700; }
@@ -173,4 +201,7 @@ html, body { margin: 0; padding: 0; }
   .pw-card { padding: 24px 18px; }
   .status-card { padding: 36px 22px; }
   .share-brand { font-size: 15px; }
+  .fshare-row { padding: 11px 12px; gap: 10px; }
+  .fshare-dl { padding: 9px; }
+  .fshare-dl span { display: none; }
 }

@@ -48,7 +48,7 @@ async function siblingNameTaken(ownerId, parentId, name, exceptId = null) {
 
 // 全部可用文件夹（前端拼树、移动/复制选择目标用）
 router.get("/tree", wrap(async (req, res) => {
-  const rows = await db.prepare("SELECT fo.*, (SELECT COUNT(*) FROM files cf WHERE cf.folder_id = fo.id AND cf.deleted_at IS NULL) AS file_count FROM folders fo WHERE fo.owner_id = ? AND fo.deleted_at IS NULL ORDER BY LOWER(fo.name) ASC").all(req.user.id);
+  const rows = await db.prepare("SELECT fo.*, (SELECT COUNT(*) FROM files cf WHERE cf.folder_id = fo.id AND cf.deleted_at IS NULL) AS file_count, (SELECT COUNT(*) FROM shares sh WHERE sh.folder_id = fo.id AND sh.disabled = 0) AS share_count FROM folders fo WHERE fo.owner_id = ? AND fo.deleted_at IS NULL ORDER BY LOWER(fo.name) ASC").all(req.user.id);
   res.json({ folders: rows.map((r) => serializeFolder(r)) });
 }));
 
